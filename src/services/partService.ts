@@ -9,11 +9,16 @@ export type Part = {
   cost_price: number | string
   sale_price: number | string
   current_stock: number
+  reservedQuantity?: number
   min_stock: number
   supplierId: string | null
   active: boolean
   created_at: string
   supplier?: Pick<Supplier, 'id' | 'name'> | null
+}
+
+export function getAvailableStock(part: Pick<Part, 'current_stock' | 'reservedQuantity'>) {
+  return part.current_stock - (part.reservedQuantity || 0)
 }
 
 export type PartPayload = {

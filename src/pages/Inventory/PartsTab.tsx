@@ -36,6 +36,7 @@ import { formatCurrency } from '@/lib/formatters'
 import {
   createPart,
   deletePart,
+  getAvailableStock,
   listParts,
   updatePart,
   type Part,
@@ -53,13 +54,13 @@ import {
 } from './schema'
 
 function isLowStock(part: Part) {
-  return part.current_stock <= part.min_stock
+  return getAvailableStock(part) <= part.min_stock
 }
 
 export function PartsTab() {
   const { user } = useAuth()
   const isAdmin = user?.role === 'ADMIN'
-  const columnCount = isAdmin ? 7 : 6
+  const columnCount = isAdmin ? 8 : 7
   const [parts, setParts] = useState<Part[]>([])
   const [search, setSearch] = useState('')
   const [showInactive, setShowInactive] = useState(false)
@@ -305,6 +306,9 @@ export function PartsTab() {
               <TableHead className="px-4 text-xs font-medium tracking-wide text-muted-foreground">
                 Estoque
               </TableHead>
+              <TableHead className="px-4 text-xs font-medium tracking-wide text-muted-foreground">
+                Reservado
+              </TableHead>
               {isAdmin && (
                 <TableHead className="w-32 px-4 text-right text-xs font-medium tracking-wide text-muted-foreground">
                   Ações
@@ -368,6 +372,8 @@ export function PartsTab() {
               </TableRow>
             ) : (
               filteredParts.map((part) => {
+                const reserved = part.reservedQuantity || 0
+                const available = getAvailableStock(part)
                 const lowStock = part.active && isLowStock(part)
 
                 return (
@@ -391,19 +397,42 @@ export function PartsTab() {
                       {formatCurrency(part.sale_price)}
                     </TableCell>
                     <TableCell className="px-4">
-                      <div className="flex items-center gap-2">
-                        <span className={lowStock ? 'font-medium text-amber-700 dark:text-amber-300' : undefined}>
-                          {part.current_stock} un
-                        </span>
-                        {lowStock ? (
-                          <Badge
-                            variant="outline"
-                            className="border-amber-500/20 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                      <div className="flex flex-col gap-1">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={
+                              lowStock
+                                ? 'font-medium text-amber-700 dark:text-amber-300'
+                                : undefined
+                            }
                           >
-                            Abaixo do mínimo
-                          </Badge>
-                        ) : null}
+                            {part.current_stock} un
+                          </span>
+                          {lowStock ? (
+                            <Badge
+                              variant="outline"
+                              className="border-amber-500/20 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                            >
+                              Abaixo do mínimo
+                            </Badge>
+                          ) : null}
+                        </div>
+                        <span className="text-xs text-muted-foreground">
+                          Disp: {available}
+                        </span>
                       </div>
+                    </TableCell>
+                    <TableCell className="px-4">
+                      {reserved > 0 ? (
+                        <Badge
+                          variant="outline"
+                          className="border-sky-500/20 bg-sky-500/10 text-sky-700 dark:text-sky-300"
+                        >
+                          Reservado: {reserved}
+                        </Badge>
+                      ) : (
+                        <span className="text-muted-foreground">0</span>
+                      )}
                     </TableCell>
                     {isAdmin && (
                       <TableCell className="px-4">

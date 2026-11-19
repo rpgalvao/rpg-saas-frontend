@@ -56,6 +56,11 @@ import { formatCurrency } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
 import { updateDealStatus, type Deal } from '@/services/crmService'
 import {
+  getAvailableStock,
+  listParts,
+  type Part,
+} from '@/services/partService'
+import {
   addQuoteItem,
   createQuote,
   deleteQuote,
@@ -77,17 +82,29 @@ type DealDetailsSheetProps = {
   onClose: () => void
 }
 
-const quoteItemFormSchema = z.object({
-  type: z.enum(['PRODUCT', 'SERVICE']),
-  description: z.string().trim().min(1, 'Informe a descrição'),
-  quantity: z.string().trim().min(1, 'Informe a quantidade'),
-  unitPrice: z.string().trim().min(1, 'Informe o preço unitário'),
-})
+const quoteItemFormSchema = z
+  .object({
+    type: z.enum(['PRODUCT', 'SERVICE']),
+    partId: z.string().optional(),
+    description: z.string().trim().min(1, 'Informe a descrição'),
+    quantity: z.string().trim().min(1, 'Informe a quantidade'),
+    unitPrice: z.string().trim().min(1, 'Informe o preço unitário'),
+  })
+  .superRefine((values, ctx) => {
+    if (values.type === 'PRODUCT' && !values.partId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Selecione uma peça do estoque',
+        path: ['partId'],
+      })
+    }
+  })
 
 type QuoteItemFormValues = z.infer<typeof quoteItemFormSchema>
 
 const emptyItemFormValues: QuoteItemFormValues = {
   type: 'SERVICE',
+  partId: undefined,
   description: '',
   quantity: '1',
   unitPrice: '0',
@@ -336,12 +353,17 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
   const [quoteToDelete, setQuoteToDelete] = useState<Quote | null>(null)
   const [isDeletingQuote, setIsDeletingQuote] = useState(false)
   const [pendingItemId, setPendingItemId] = useState<string | null>(null)
+  const [parts, setParts] = useState<Part[]>([])
+  const [isLoadingParts, setIsLoadingParts] = useState(true)
+  const [partQuery, setPartQuery] = useState('')
 
   const form = useForm<QuoteItemFormValues>({
     resolver: zodResolver(quoteItemFormSchema),
     defaultValues: emptyItemFormValues,
   })
 
+  const itemType = useWatch({ control: form.control, name: 'type' })
+  const selectedPartId = useWatch({ control: form.control, name: 'partId' })
   const quantityValue = useWatch({ control: form.control, name: 'quantity' })
   const unitPriceValue = useWatch({ control: form.control, name: 'unitPrice' })
 
@@ -365,6 +387,31 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
     )
   }, [selectedQuote])
 
+  const visibleParts = useMemo(() => {
+    const query = partQuery.trim().toLocaleLowerCase('pt-BR')
+
+    return parts.filter((part) => {
+      if (part.id === selectedPartId) return true
+      if (!query) return true
+
+      const haystack = `${part.name} ${part.sku ?? ''}`.toLocaleLowerCase(
+        'pt-BR',
+      )
+      return haystack.includes(query)
+    })
+  }, [partQuery, parts, selectedPartId])
+
+  async function refreshParts() {
+    try {
+      const data = await listParts()
+      setParts(data)
+    } catch (error) {
+      toast.error(
+        getApiErrorMessage(error, 'Não foi possível carregar as peças.'),
+      )
+    }
+  }
+
   useEffect(() => {
     let ignore = false
 
@@ -384,6 +431,20 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
       })
       .finally(() => {
         if (!ignore) setIsLoading(false)
+      })
+
+    listParts()
+      .then((data) => {
+        if (!ignore) setParts(data)
+      })
+      .catch((error: unknown) => {
+        if (ignore) return
+        toast.error(
+          getApiErrorMessage(error, 'Não foi possível carregar as peças.'),
+        )
+      })
+      .finally(() => {
+        if (!ignore) setIsLoadingParts(false)
       })
 
     return () => {
@@ -410,6 +471,7 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
       setQuotes((current) => [quote, ...current])
       setSelectedQuoteId(quote.id)
       form.reset(emptyItemFormValues)
+      setPartQuery('')
       toast.success('Orçamento criado.')
     } catch (error) {
       toast.error(
@@ -420,9 +482,34 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
     }
   }
 
+  function handleItemTypeChange(type: QuoteItemType) {
+    form.setValue('type', type)
+    form.setValue('partId', undefined)
+    form.setValue('description', '')
+    form.setValue('unitPrice', '0')
+    form.clearErrors(['partId', 'description', 'unitPrice'])
+    setPartQuery('')
+  }
+
+  function handlePartSelect(partId: string) {
+    const part = parts.find((item) => item.id === partId)
+    if (!part) return
+
+    form.setValue('partId', part.id, { shouldValidate: true })
+    form.setValue('description', part.name, { shouldValidate: true })
+    form.setValue('unitPrice', String(Number(part.sale_price)), {
+      shouldValidate: true,
+    })
+  }
+
   async function handleAddItem(values: QuoteItemFormValues) {
     if (!selectedQuote) {
       toast.error('Selecione um orçamento para adicionar itens.')
+      return
+    }
+
+    if (values.type === 'PRODUCT' && !values.partId) {
+      form.setError('partId', { message: 'Selecione uma peça do estoque' })
       return
     }
 
@@ -430,6 +517,23 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
     if (!quantity.ok) {
       form.setError('quantity', { message: quantity.message })
       return
+    }
+
+    if (values.type === 'PRODUCT' && !Number.isInteger(quantity.value)) {
+      form.setError('quantity', {
+        message: 'A quantidade de produto deve ser um número inteiro.',
+      })
+      return
+    }
+
+    if (values.type === 'PRODUCT' && values.partId) {
+      const part = parts.find((item) => item.id === values.partId)
+      if (part && getAvailableStock(part) < quantity.value) {
+        form.setError('quantity', {
+          message: `Estoque disponível insuficiente (Disp: ${getAvailableStock(part)}).`,
+        })
+        return
+      }
     }
 
     const unitPrice = parseNonNegativeNumber(
@@ -449,13 +553,16 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
         description: values.description.trim(),
         quantity: quantity.value,
         unitPrice: unitPrice.value,
+        partId: values.type === 'PRODUCT' ? values.partId : null,
       })
 
       setQuotes((current) =>
         current.map((quote) => (quote.id === updated.id ? updated : quote)),
       )
       form.reset(emptyItemFormValues)
+      setPartQuery('')
       toast.success('Item adicionado.')
+      void refreshParts()
     } catch (error) {
       toast.error(
         getApiErrorMessage(error, 'Não foi possível adicionar o item.'),
@@ -515,6 +622,7 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
       const updated = await updateQuoteStatus(quoteId, status)
       replaceQuote(updated)
       toast.success('Status atualizado.')
+      void refreshParts()
     } catch (error) {
       setQuotes((list) =>
         list.map((quote) =>
@@ -541,6 +649,7 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
       setSelectedQuoteId((current) => (current === quoteId ? null : current))
       setQuoteToDelete(null)
       toast.success('Orçamento excluído.')
+      void refreshParts()
     } catch (error) {
       toast.error(
         getApiErrorMessage(error, 'Não foi possível excluir o orçamento.'),
@@ -582,6 +691,8 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
           getApiErrorMessage(error, 'Não foi possível atualizar os totais.'),
         )
       }
+
+      void refreshParts()
     } catch (error) {
       toast.error(
         getApiErrorMessage(error, 'Não foi possível atualizar o item.'),
@@ -608,6 +719,7 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
       }
 
       toast.success('Item excluído.')
+      void refreshParts()
     } catch (error) {
       toast.error(
         getApiErrorMessage(error, 'Não foi possível excluir o item.'),
@@ -754,6 +866,7 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
                           onClick={() => {
                             if (selectedQuoteId !== quote.id) {
                               form.reset(emptyItemFormValues)
+                              setPartQuery('')
                             }
                             setSelectedQuoteId(quote.id)
                           }}
@@ -908,7 +1021,11 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
                         <FormLabel>Tipo</FormLabel>
                         <Select
                           value={field.value}
-                          onValueChange={field.onChange}
+                          onValueChange={(value) => {
+                            if (value === 'PRODUCT' || value === 'SERVICE') {
+                              handleItemTypeChange(value)
+                            }
+                          }}
                           disabled={isAddingItem || pendingItemId !== null}
                         >
                           <FormControl>
@@ -926,23 +1043,103 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
                     )}
                   />
 
-                  <FormField
-                    control={form.control}
-                    name="description"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Descrição</FormLabel>
-                        <FormControl>
-                          <Input
-                            {...field}
-                            placeholder="Ex.: Manutenção preventiva"
-                            disabled={isAddingItem || pendingItemId !== null}
-                          />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
+                  {itemType === 'PRODUCT' ? (
+                    <FormField
+                      control={form.control}
+                      name="partId"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Peça do estoque</FormLabel>
+                          <div className="flex flex-col gap-2">
+                            <Input
+                              value={partQuery}
+                              onChange={(event) =>
+                                setPartQuery(event.target.value)
+                              }
+                              placeholder="Buscar por nome ou SKU"
+                              disabled={
+                                isAddingItem ||
+                                pendingItemId !== null ||
+                                isLoadingParts
+                              }
+                            />
+                            <Select
+                              value={field.value || undefined}
+                              onValueChange={handlePartSelect}
+                              disabled={
+                                isAddingItem ||
+                                pendingItemId !== null ||
+                                isLoadingParts
+                              }
+                            >
+                              <FormControl>
+                                <SelectTrigger className="w-full">
+                                  <SelectValue
+                                    placeholder={
+                                      isLoadingParts
+                                        ? 'Carregando peças...'
+                                        : 'Selecione uma peça'
+                                    }
+                                  />
+                                </SelectTrigger>
+                              </FormControl>
+                              <SelectContent
+                                align="start"
+                                className="z-[60]"
+                              >
+                                {visibleParts.length === 0 ? (
+                                  <SelectItem value="__empty" disabled>
+                                    Nenhuma peça encontrada
+                                  </SelectItem>
+                                ) : (
+                                  visibleParts.map((part) => {
+                                    const available = getAvailableStock(part)
+                                    const outOfStock = available <= 0
+
+                                    return (
+                                      <SelectItem
+                                        key={part.id}
+                                        value={part.id}
+                                        disabled={outOfStock}
+                                        className={cn(
+                                          outOfStock && 'opacity-60',
+                                        )}
+                                      >
+                                        {part.name} (Disp: {available}) ·{' '}
+                                        {formatCurrency(part.sale_price)}
+                                        {outOfStock ? ' · sem estoque' : ''}
+                                      </SelectItem>
+                                    )
+                                  })
+                                )}
+                              </SelectContent>
+                            </Select>
+                          </div>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  ) : (
+                    <FormField
+                      control={form.control}
+                      name="description"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Descrição</FormLabel>
+                          <FormControl>
+                            <Input
+                              {...field}
+                              placeholder="Ex.: Manutenção preventiva"
+                              disabled={
+                                isAddingItem || pendingItemId !== null
+                              }
+                            />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  )}
 
                   <FormField
                     control={form.control}

@@ -14,6 +14,7 @@ export type QuoteItem = {
   unitPrice: number
   totalPrice: number
   quoteId: string
+  partId?: string | null
 }
 
 export type Quote = {
@@ -46,6 +47,7 @@ export type CreateQuotePayload = {
     description: string
     quantity: number
     unitPrice: number
+    partId?: string | null
   }>
 }
 
@@ -54,6 +56,7 @@ export type CreateQuoteItemPayload = {
   description: string
   quantity: number
   unitPrice: number
+  partId?: string | null
 }
 
 type ApiSuccess<T> = {
