@@ -231,7 +231,7 @@ export function ServiceOrderDetailsPage() {
 
     try {
       const pdfUrl = await serviceOrderService.exportPdf(id)
-      const message = `Olá, ${order.customer?.name}!\n\nAqui é da *DWL Diagnóstica*.\nA Ordem de Serviço *#${String(order.number).padStart(4, '0')}* referente ao equipamento *${order.equipment?.model?.name || 'N/A'}* encontra-se com o status: *${statusLabel(order.status)}*.\n\nVocê pode baixar o relatório técnico completo acessando o link abaixo:\n🔗 ${pdfUrl}\n\nQualquer dúvida, estamos à disposição!`
+      const message = `Olá, ${order.customer?.name || 'Não informado'}!\n\nAqui é da *DWL Diagnóstica*.\nA Ordem de Serviço *#${String(order.number).padStart(4, '0')}* referente ao equipamento *${order.equipment?.model?.name?.trim() || 'Não informado'}* encontra-se com o status: *${statusLabel(order.status)}*.\n\nVocê pode baixar o relatório técnico completo acessando o link abaixo:\n🔗 ${pdfUrl}\n\nQualquer dúvida, estamos à disposição!`
       const encodedMessage = encodeURIComponent(message)
       window.open(
         'https://wa.me/55' + cleanPhone + '?text=' + encodedMessage,
@@ -518,7 +518,7 @@ export function ServiceOrderDetailsPage() {
             </div>
             <p className="mt-1 text-sm text-muted-foreground">
               {order.customer?.name || 'Estoque interno'} · S/N:{' '}
-              {order.equipment?.serial_number || '—'}
+              {order.equipment?.serial_number?.trim() || 'Não informado'}
             </p>
           </div>
         </div>

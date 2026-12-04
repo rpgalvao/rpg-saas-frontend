@@ -1,13 +1,16 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import {
+  FileCheckIcon,
   FileTextIcon,
   LoaderCircleIcon,
   PlusIcon,
   Trash2Icon,
   UserIcon,
+  WrenchIcon,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
+import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 import { z } from 'zod'
 
@@ -20,7 +23,16 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import {
   Form,
   FormControl,
@@ -30,6 +42,7 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import {
   Select,
   SelectContent,
@@ -55,6 +68,7 @@ import {
 import { formatCurrency } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
 import { updateDealStatus, type Deal } from '@/services/crmService'
+import { listEquipments, type Equipment } from '@/services/equipmentService'
 import {
   getAvailableStock,
   listParts,
@@ -62,6 +76,7 @@ import {
 } from '@/services/partService'
 import {
   addQuoteItem,
+  convertQuoteToServiceOrder,
   createQuote,
   deleteQuote,
   deleteQuoteItem,
@@ -69,6 +84,7 @@ import {
   listQuotesByDeal,
   updateQuoteItem,
   updateQuoteStatus,
+  type ConvertQuoteToServiceOrderPayload,
   type Quote,
   type QuoteItem,
   type QuoteItemType,
@@ -195,6 +211,331 @@ function parseNonNegativeNumber(value: string, label: string) {
   }
 
   return { ok: true as const, value: number }
+}
+
+const GENERAL_EQUIPMENT = '__none__'
+
+type EquipmentMode = 'existing' | 'quick'
+
+function equipmentOptionLabel(equipment: Equipment) {
+  const serial = equipment.serial_number?.trim() || 'Não informado'
+  const model = equipment.model?.name?.trim() || 'Não informado'
+  return `${serial} · ${model}`
+}
+
+function ConvertQuoteDialog({
+  open,
+  customerId,
+  isSubmitting,
+  onOpenChange,
+  onConfirm,
+}: {
+  open: boolean
+  customerId: string | null
+  isSubmitting: boolean
+  onOpenChange: (open: boolean) => void
+  onConfirm: (payload: ConvertQuoteToServiceOrderPayload) => void
+}) {
+  const [mode, setMode] = useState<EquipmentMode>('existing')
+  const [equipments, setEquipments] = useState<Equipment[]>([])
+  const [isLoadingEquipments, setIsLoadingEquipments] = useState(Boolean(customerId))
+  const [selectedEquipmentId, setSelectedEquipmentId] = useState(GENERAL_EQUIPMENT)
+  const [name, setName] = useState('')
+  const [brandModel, setBrandModel] = useState('')
+  const [serialNumber, setSerialNumber] = useState('')
+
+  useEffect(() => {
+    if (!open || !customerId) return
+
+    let ignore = false
+
+    listEquipments()
+      .then((data) => {
+        if (ignore) return
+        setEquipments(
+          (data || []).filter(
+            (item) => item?.active !== false && item?.customerId === customerId,
+          ),
+        )
+      })
+      .catch((error: unknown) => {
+        if (ignore) return
+        setEquipments([])
+        toast.error(
+          getApiErrorMessage(
+            error,
+            'Não foi possível carregar os equipamentos do cliente.',
+          ),
+        )
+      })
+      .finally(() => {
+        if (!ignore) setIsLoadingEquipments(false)
+      })
+
+    return () => {
+      ignore = true
+    }
+  }, [open, customerId])
+
+  function handleSubmit() {
+    if (mode === 'existing') {
+      onConfirm({
+        equipmentId:
+          selectedEquipmentId && selectedEquipmentId !== GENERAL_EQUIPMENT
+            ? selectedEquipmentId
+            : undefined,
+        newEquipment: undefined,
+      })
+      return
+    }
+
+    const trimmedName = name.trim()
+    const trimmedBrandModel = brandModel.trim()
+    const trimmedSerial = serialNumber.trim()
+    const isBlank = !trimmedName && !trimmedBrandModel && !trimmedSerial
+
+    if (isBlank) {
+      onConfirm({ equipmentId: undefined, newEquipment: undefined })
+      return
+    }
+
+    if (!trimmedName) {
+      toast.error('Informe o nome do aparelho para o cadastro rápido.')
+      return
+    }
+
+    if (trimmedSerial && trimmedSerial.length < 2) {
+      toast.error('O número de série precisa ter pelo menos 2 caracteres.')
+      return
+    }
+
+    onConfirm({
+      equipmentId: undefined,
+      newEquipment: {
+        name: trimmedName,
+        ...(trimmedBrandModel
+          ? { brand: trimmedBrandModel, model: trimmedBrandModel }
+          : {}),
+        ...(trimmedSerial ? { serialNumber: trimmedSerial } : {}),
+      },
+    })
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen && isSubmitting) return
+        onOpenChange(nextOpen)
+      }}
+    >
+      <DialogContent
+        className="sm:max-w-md"
+        onPointerDownOutside={(event) => {
+          if (isNestedOverlayTarget(event.target)) event.preventDefault()
+        }}
+        onInteractOutside={(event) => {
+          if (isNestedOverlayTarget(event.target)) event.preventDefault()
+        }}
+        onFocusOutside={(event) => {
+          if (isNestedOverlayTarget(event.target)) event.preventDefault()
+        }}
+      >
+        <DialogHeader>
+          <DialogTitle>Gerar ordem de serviço</DialogTitle>
+          <DialogDescription>
+            Escolha um equipamento do cliente ou cadastre o aparelho agora.
+            Deixe em branco para um atendimento geral.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <Button
+            type="button"
+            size="sm"
+            variant={mode === 'existing' ? 'default' : 'outline'}
+            className="h-auto whitespace-normal px-2 py-2 text-xs"
+            disabled={isSubmitting}
+            onClick={() => setMode('existing')}
+          >
+            Selecionar Equipamento Existente
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={mode === 'quick' ? 'default' : 'outline'}
+            className="h-auto whitespace-normal px-2 py-2 text-xs"
+            disabled={isSubmitting}
+            onClick={() => setMode('quick')}
+          >
+            Cadastrar Rápido
+          </Button>
+        </div>
+
+        {mode === 'existing' ? (
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="convert-equipment">Equipamento do cliente</Label>
+            <Select
+              value={selectedEquipmentId}
+              onValueChange={setSelectedEquipmentId}
+              disabled={isSubmitting || isLoadingEquipments || !customerId}
+            >
+              <SelectTrigger id="convert-equipment" className="w-full">
+                <SelectValue
+                  placeholder={
+                    isLoadingEquipments
+                      ? 'Carregando equipamentos...'
+                      : 'Selecione um equipamento'
+                  }
+                />
+              </SelectTrigger>
+              <SelectContent align="start" position="popper" className="z-[80]">
+                <SelectItem value={GENERAL_EQUIPMENT}>
+                  Sem equipamento (atendimento geral)
+                </SelectItem>
+                {equipments.map((equipment) => (
+                  <SelectItem key={equipment.id} value={equipment.id}>
+                    {equipmentOptionLabel(equipment)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {!customerId ? (
+              <p className="text-xs text-muted-foreground">
+                Este negócio não tem cliente associado. A O.S. será gerada sem
+                equipamento específico.
+              </p>
+            ) : isLoadingEquipments ? null : equipments.length === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                Nenhum equipamento cadastrado para este cliente. Use o cadastro
+                rápido ou deixe em branco.
+              </p>
+            ) : null}
+          </div>
+        ) : (
+          <div className="grid gap-3">
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="equipment-name">Nome/Aparelho</Label>
+              <Input
+                id="equipment-name"
+                value={name}
+                placeholder="Ex.: Ultrassom"
+                disabled={isSubmitting}
+                onChange={(event) => setName(event.target.value)}
+              />
+            </div>
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="equipment-brand-model">Marca/Modelo</Label>
+              <Input
+                id="equipment-brand-model"
+                value={brandModel}
+                placeholder="Ex.: GE Logiq"
+                disabled={isSubmitting}
+                onChange={(event) => setBrandModel(event.target.value)}
+              />
+            </div>
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="equipment-serial">Número de Série (S/N)</Label>
+              <Input
+                id="equipment-serial"
+                value={serialNumber}
+                placeholder="Ex.: SN-10492"
+                disabled={isSubmitting}
+                onChange={(event) => setSerialNumber(event.target.value)}
+              />
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Campos em branco geram a O.S. como atendimento geral, sem aparelho
+              específico.
+            </p>
+          </div>
+        )}
+
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={isSubmitting}
+            onClick={() => onOpenChange(false)}
+          >
+            Cancelar
+          </Button>
+          <Button
+            type="button"
+            disabled={isSubmitting}
+            onClick={handleSubmit}
+          >
+            {isSubmitting ? (
+              <>
+                <LoaderCircleIcon className="size-4 animate-spin" />
+                Gerando
+              </>
+            ) : (
+              <>
+                <WrenchIcon />
+                Gerar O.S.
+              </>
+            )}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function ApprovedQuoteAction({
+  quote,
+  isConverting,
+  onConvert,
+}: {
+  quote: Quote
+  isConverting: boolean
+  onConvert: (quote: Quote) => void
+}) {
+  if (quote.status !== 'APPROVED') return null
+
+  if (quote.serviceOrder) {
+    const label = (
+      <>
+        <FileCheckIcon />
+        O.S. Gerada
+      </>
+    )
+
+    if (!quote.serviceOrder.id) {
+      return <Badge variant="secondary">{label}</Badge>
+    }
+
+    return (
+      <Badge variant="secondary" asChild>
+        <Link
+          to={`/ordens-de-servico/${quote.serviceOrder.id}`}
+          onClick={(event) => event.stopPropagation()}
+        >
+          {label}
+        </Link>
+      </Badge>
+    )
+  }
+
+  return (
+    <Button
+      type="button"
+      size="sm"
+      disabled={isConverting}
+      onClick={(event) => {
+        event.stopPropagation()
+        onConvert(quote)
+      }}
+    >
+      {isConverting ? (
+        <LoaderCircleIcon className="size-4 animate-spin" />
+      ) : (
+        <WrenchIcon />
+      )}
+      Gerar O.S.
+    </Button>
+  )
 }
 
 function QuoteItemRow({
@@ -350,6 +691,10 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
   const [isLostDialogOpen, setIsLostDialogOpen] = useState(false)
   const [isMarkingLost, setIsMarkingLost] = useState(false)
   const [updatingStatusId, setUpdatingStatusId] = useState<string | null>(null)
+  const [convertingQuoteId, setConvertingQuoteId] = useState<string | null>(
+    null,
+  )
+  const [quoteToConvert, setQuoteToConvert] = useState<Quote | null>(null)
   const [quoteToDelete, setQuoteToDelete] = useState<Quote | null>(null)
   const [isDeletingQuote, setIsDeletingQuote] = useState(false)
   const [pendingItemId, setPendingItemId] = useState<string | null>(null)
@@ -606,6 +951,38 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
       )
     } finally {
       setIsMarkingLost(false)
+    }
+  }
+
+  function openConvertDialog(quote: Quote) {
+    if (convertingQuoteId || quote.serviceOrder) return
+    setQuoteToConvert(quote)
+  }
+
+  async function handleConvertToOs(payload: ConvertQuoteToServiceOrderPayload) {
+    if (!quoteToConvert || convertingQuoteId || quoteToConvert.serviceOrder) {
+      return
+    }
+
+    setConvertingQuoteId(quoteToConvert.id)
+
+    try {
+      await convertQuoteToServiceOrder(quoteToConvert.id, {
+        equipmentId: payload.equipmentId,
+        newEquipment: payload.newEquipment,
+      })
+      toast.success('Ordem de Serviço gerada com sucesso!')
+      setQuoteToConvert(null)
+      onClose()
+    } catch (error) {
+      toast.error(
+        getApiErrorMessage(
+          error,
+          'Não foi possível gerar a ordem de serviço.',
+        ),
+      )
+    } finally {
+      setConvertingQuoteId(null)
     }
   }
 
@@ -923,19 +1300,26 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
                             {formatQuoteDate(quote.validUntil)}
                           </TableCell>
                           <TableCell className="px-3 py-3 text-right">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-sm"
-                              className="text-muted-foreground hover:text-destructive"
-                              aria-label={`Excluir ${quoteLabel(quote)}`}
-                              onClick={(event) => {
-                                event.stopPropagation()
-                                setQuoteToDelete(quote)
-                              }}
-                            >
-                              <Trash2Icon />
-                            </Button>
+                            <div className="flex items-center justify-end gap-1.5">
+                              <ApprovedQuoteAction
+                                quote={quote}
+                                isConverting={convertingQuoteId === quote.id}
+                                onConvert={openConvertDialog}
+                              />
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                className="text-muted-foreground hover:text-destructive"
+                                aria-label={`Excluir ${quoteLabel(quote)}`}
+                                onClick={(event) => {
+                                  event.stopPropagation()
+                                  setQuoteToDelete(quote)
+                                }}
+                              >
+                                <Trash2Icon />
+                              </Button>
+                            </div>
                           </TableCell>
                         </TableRow>
                       )
@@ -1221,6 +1605,19 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
       onOpenChange={setIsLostDialogOpen}
       onConfirm={handleMarkLost}
     />
+
+    {quoteToConvert ? (
+      <ConvertQuoteDialog
+        key={quoteToConvert.id}
+        open
+        customerId={deal.customerId}
+        isSubmitting={convertingQuoteId !== null}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setQuoteToConvert(null)
+        }}
+        onConfirm={(payload) => void handleConvertToOs(payload)}
+      />
+    ) : null}
 
     <AlertDialog
       open={quoteToDelete !== null}

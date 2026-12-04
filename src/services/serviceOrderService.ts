@@ -42,13 +42,14 @@ export type ServiceOrderImage = {
 }
 
 export type ServiceOrderPart = {
-  id: string
-  quantity: number
-  unit_price: string | number
-  part: {
-    name: string
+  id?: string
+  quantity?: number | null
+  unit_price?: string | number | null
+  description?: string | null
+  part?: {
+    name?: string | null
     sku?: string | null
-  }
+  } | null
 }
 
 export type ServiceOrder = {
@@ -70,14 +71,15 @@ export type ServiceOrder = {
     email?: string | null
   } | null
   equipment?: {
-    serial_number: string
-    model?: { name: string } | null
+    serial_number?: string | null
+    model?: { name?: string | null } | null
   } | null
   openedBy?: { name: string } | null
   closedBy?: { name: string } | null
   checklist?: ServiceOrderChecklist | null
   events?: ServiceOrderEvent[]
-  parts_replaced?: ServiceOrderPart[]
+  parts?: ServiceOrderPart[] | null
+  parts_replaced?: ServiceOrderPart[] | null
   images?: ServiceOrderImage[]
 }
 

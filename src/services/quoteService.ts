@@ -17,6 +17,11 @@ export type QuoteItem = {
   partId?: string | null
 }
 
+export type QuoteServiceOrder = {
+  id: string
+  number?: number | null
+}
+
 export type Quote = {
   id: string
   status: QuoteStatus | string
@@ -27,6 +32,7 @@ export type Quote = {
   dealId: string
   customerId: string
   items: QuoteItem[]
+  serviceOrder?: QuoteServiceOrder | null
   customer?: {
     id: string
     name: string
@@ -92,6 +98,41 @@ export type UpdateQuoteItemPayload = {
   description?: string
   quantity?: number
   unitPrice?: number
+}
+
+export type ConvertQuoteEquipmentPayload = {
+  name: string
+  brand?: string
+  model?: string
+  serialNumber?: string
+}
+
+export type ConvertQuoteToServiceOrderPayload = {
+  equipmentId?: string
+  newEquipment?: ConvertQuoteEquipmentPayload
+}
+
+export async function convertQuoteToServiceOrder(
+  quoteId: string,
+  payload: ConvertQuoteToServiceOrderPayload = {},
+) {
+  const body: ConvertQuoteToServiceOrderPayload = {}
+
+  if (payload.equipmentId) body.equipmentId = payload.equipmentId
+  if (payload.newEquipment) body.newEquipment = payload.newEquipment
+
+  const { data } = await api.post<ApiSuccess<QuoteServiceOrder | Quote>>(
+    `/quotes/${quoteId}/convert-to-os`,
+    body,
+  )
+
+  if (!data.success) {
+    throw new Error(
+      data.message || 'Não foi possível gerar a ordem de serviço.',
+    )
+  }
+
+  return data.data
 }
 
 export async function updateQuoteStatus(quoteId: string, status: QuoteStatus) {

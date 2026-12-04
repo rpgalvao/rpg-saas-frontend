@@ -45,9 +45,12 @@ export function OverviewTab({
           <CardContent className="flex flex-col gap-3 px-5">
             <MetaRow
               label="Número de série"
-              value={order.equipment?.serial_number || '—'}
+              value={order.equipment?.serial_number?.trim() || 'Não informado'}
             />
-            <MetaRow label="Modelo" value={order.equipment?.model?.name || 'N/A'} />
+            <MetaRow
+              label="Modelo"
+              value={order.equipment?.model?.name?.trim() || 'Não informado'}
+            />
             <MetaRow label="Natureza do serviço" value={typeLabel(order.type)} />
           </CardContent>
         </Card>
@@ -73,12 +76,12 @@ export function OverviewTab({
               </>
             ) : null}
 
-            {order.events && order.events.length > 0 ? (
+            {(order.events || []).length > 0 ? (
               <div className="mt-1 flex flex-col gap-3 border-t border-border pt-4">
                 <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
                   Reaberturas anteriores
                 </p>
-                {order.events.map((event) => (
+                {(order.events || []).map((event) => (
                   <div
                     key={event.id}
                     className="rounded-lg border border-border bg-muted/30 px-3 py-2.5"
@@ -170,7 +173,8 @@ export function OverviewTab({
         </CardHeader>
         <CardContent className="grid gap-4 px-5 md:grid-cols-3">
           {IMAGE_TAGS.map((tag) => {
-            const images = order.images?.filter((image) => image.tag === tag) ?? []
+            const images =
+              order.images?.filter((image) => image?.tag === tag) || []
             const isUploading = uploadingTag === tag
 
             return (

@@ -158,7 +158,7 @@ export function ServiceOrdersPage() {
       const paddedNumber = String(order.number ?? '').padStart(4, '0')
       const customerName = order.customer?.name.toLocaleLowerCase('pt-BR') ?? ''
       const serialNumber =
-        order.equipment?.serial_number.toLocaleLowerCase('pt-BR') ?? ''
+        order.equipment?.serial_number?.toLocaleLowerCase('pt-BR') ?? ''
       const matchesText =
         !term ||
         orderNumber.includes(term) ||

@@ -22,7 +22,26 @@ import {
 } from '@/components/ui/table'
 import { formatCurrency } from '@/lib/formatters'
 import type { Part } from '@/services/partService'
-import type { ServiceOrder } from '@/services/serviceOrderService'
+import type { ServiceOrder, ServiceOrderPart } from '@/services/serviceOrderService'
+
+const MISSING = 'Não informado'
+
+function textOrMissing(value: string | null | undefined) {
+  const text = value?.trim()
+  return text || MISSING
+}
+
+function moneyAmount(value: string | number | null | undefined) {
+  const amount = Number(value)
+  return Number.isFinite(amount) ? amount : 0
+}
+
+function appliedPartsOf(order: ServiceOrder) {
+  const source = order.parts_replaced || order.parts || []
+  if (!Array.isArray(source)) return []
+
+  return source.filter((item): item is ServiceOrderPart => item != null)
+}
 
 type PartsTabProps = {
   order: ServiceOrder
@@ -48,20 +67,25 @@ export function PartsTab({
   onAdd,
 }: PartsTabProps) {
   const [partQuery, setPartQuery] = useState('')
-  const appliedParts = order.parts_replaced ?? []
-  const partsTotal = appliedParts.reduce(
-    (total, item) => total + item.quantity * Number(item.unit_price),
-    0,
-  )
+  const appliedParts = appliedPartsOf(order)
+  const partsTotal = appliedParts.reduce((total, item) => {
+    const quantity = Number(item?.quantity)
+    const safeQuantity = Number.isFinite(quantity) ? quantity : 0
+    return total + safeQuantity * moneyAmount(item?.unit_price)
+  }, 0)
 
   const visibleParts = useMemo(() => {
     const query = partQuery.trim().toLocaleLowerCase('pt-BR')
+    const catalog = parts || []
 
-    return parts.filter((part) => {
+    return catalog.filter((part): part is Part => {
+      if (!part?.id) return false
       if (part.id === selectedPartId) return true
       if (!query) return true
 
-      const haystack = `${part.name} ${part.sku ?? ''}`.toLocaleLowerCase('pt-BR')
+      const haystack = `${part?.name ?? ''} ${part?.sku ?? ''}`.toLocaleLowerCase(
+        'pt-BR',
+      )
       return haystack.includes(query)
     })
   }, [partQuery, parts, selectedPartId])
@@ -104,10 +128,11 @@ export function PartsTab({
                       <SelectItem
                         key={part.id}
                         value={part.id}
-                        disabled={part.current_stock < 1}
+                        disabled={(part?.current_stock ?? 0) < 1}
                       >
-                        {part.name} (estoque: {part.current_stock}) ·{' '}
-                        {formatCurrency(part.sale_price)}
+                        {part?.name?.trim() || MISSING} (estoque:{' '}
+                        {part?.current_stock ?? 0}) ·{' '}
+                        {formatCurrency(part?.sale_price)}
                       </SelectItem>
                     ))
                   )}
@@ -189,25 +214,33 @@ export function PartsTab({
                   </TableCell>
                 </TableRow>
               ) : (
-                appliedParts.map((item) => (
-                  <TableRow key={item.id}>
-                    <TableCell className="px-4">
-                      <p className="font-medium">{item.part.name}</p>
-                      <p className="text-xs text-muted-foreground">
-                        SKU: {item.part.sku || 'N/A'}
-                      </p>
-                    </TableCell>
-                    <TableCell className="px-4 text-center tabular-nums">
-                      {item.quantity} un
-                    </TableCell>
-                    <TableCell className="px-4 text-right tabular-nums">
-                      {formatCurrency(item.unit_price)}
-                    </TableCell>
-                    <TableCell className="px-4 text-right font-medium tabular-nums">
-                      {formatCurrency(item.quantity * Number(item.unit_price))}
-                    </TableCell>
-                  </TableRow>
-                ))
+                appliedParts.map((item, index) => {
+                  const quantity = Number(item?.quantity)
+                  const safeQuantity = Number.isFinite(quantity) ? quantity : 0
+                  const unitPrice = moneyAmount(item?.unit_price)
+
+                  return (
+                    <TableRow key={item?.id || `part-${index}`}>
+                      <TableCell className="px-4">
+                        <p className="font-medium">
+                          {textOrMissing(item?.part?.name || item?.description)}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          SKU: {textOrMissing(item?.part?.sku)}
+                        </p>
+                      </TableCell>
+                      <TableCell className="px-4 text-center tabular-nums">
+                        {safeQuantity} un
+                      </TableCell>
+                      <TableCell className="px-4 text-right tabular-nums">
+                        {formatCurrency(unitPrice)}
+                      </TableCell>
+                      <TableCell className="px-4 text-right font-medium tabular-nums">
+                        {formatCurrency(safeQuantity * unitPrice)}
+                      </TableCell>
+                    </TableRow>
+                  )
+                })
               )}
             </TableBody>
             {appliedParts.length > 0 ? (
