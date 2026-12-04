@@ -9,19 +9,23 @@ import {
   GripVerticalIcon,
   LoaderCircleIcon,
   PlusIcon,
+  RotateCcwIcon,
   UserIcon,
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { formatCurrency } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
 import {
   createDeal,
   getApiErrorMessage,
+  getLostDeals,
   getPipeline,
   moveDeal,
+  updateDealStatus,
   type Deal,
   type DealStage,
 } from '@/services/crmService'
@@ -196,12 +200,104 @@ function StageColumn({
   )
 }
 
+type CrmView = 'pipeline' | 'lost'
+
+function LostDealsList({
+  deals,
+  reopeningId,
+  onSelect,
+  onReopen,
+}: {
+  deals: Deal[]
+  reopeningId: string | null
+  onSelect: (deal: Deal) => void
+  onReopen: (deal: Deal) => void
+}) {
+  if (deals.length === 0) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-2 rounded-xl border border-border bg-card py-24 text-center">
+        <BriefcaseIcon
+          className="size-8 text-muted-foreground/50"
+          strokeWidth={1.5}
+        />
+        <p className="text-sm text-muted-foreground">
+          Nenhum negócio perdido.
+        </p>
+      </div>
+    )
+  }
+
+  return (
+    <ul className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pb-2">
+      {deals.map((deal) => {
+        const isReopening = reopeningId === deal.id
+
+        return (
+          <li
+            key={deal.id}
+            className="rounded-xl border border-border bg-card p-4 shadow-xs"
+          >
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+              <div className="min-w-0 space-y-1.5">
+                <h3 className="truncate text-sm font-semibold tracking-tight">
+                  {deal.title}
+                </h3>
+                <p className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                  <UserIcon className="size-3 shrink-0" strokeWidth={1.75} />
+                  <span className="truncate">
+                    {deal.customer?.name || 'Cliente não associado'}
+                  </span>
+                </p>
+                <p className="text-sm font-semibold tabular-nums">
+                  {formatCurrency(deal.estimatedValue)}
+                </p>
+                <p className="max-w-xl rounded-md border border-destructive/20 bg-destructive/10 px-2.5 py-1.5 text-sm text-destructive">
+                  <span className="font-semibold">Motivo: </span>
+                  {deal.lostReason?.trim() || 'Não informado'}
+                </p>
+              </div>
+              <div className="flex shrink-0 gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onSelect(deal)}
+                >
+                  Ver detalhes
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={isReopening}
+                  onClick={() => onReopen(deal)}
+                >
+                  {isReopening ? (
+                    <LoaderCircleIcon className="size-4 animate-spin" />
+                  ) : (
+                    <RotateCcwIcon />
+                  )}
+                  Reabrir
+                </Button>
+              </div>
+            </div>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 export function KanbanBoard() {
+  const [view, setView] = useState<CrmView>('pipeline')
   const [stages, setStages] = useState<DealStage[]>([])
+  const [lostDeals, setLostDeals] = useState<Deal[]>([])
   const [isLoading, setIsLoading] = useState(true)
+  const [isLoadingLost, setIsLoadingLost] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const [lostError, setLostError] = useState<string | null>(null)
   const [isFormOpen, setIsFormOpen] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
+  const [reopeningId, setReopeningId] = useState<string | null>(null)
   const [selectedDeal, setSelectedDeal] = useState<Deal | null>(null)
 
   async function loadPipeline(options?: { silent?: boolean }) {
@@ -231,6 +327,33 @@ export function KanbanBoard() {
     }
   }
 
+  async function loadLost(options?: { silent?: boolean }) {
+    if (!options?.silent) {
+      setIsLoadingLost(true)
+      setLostError(null)
+    }
+
+    try {
+      const data = await getLostDeals()
+      setLostDeals(data)
+      setLostError(null)
+    } catch (error) {
+      const message = getApiErrorMessage(
+        error,
+        'Não foi possível carregar os negócios perdidos.',
+      )
+
+      if (!options?.silent) {
+        setLostDeals([])
+        setLostError(message)
+      }
+
+      toast.error(message)
+    } finally {
+      if (!options?.silent) setIsLoadingLost(false)
+    }
+  }
+
   useEffect(() => {
     let ignore = false
 
@@ -250,6 +373,23 @@ export function KanbanBoard() {
       })
       .finally(() => {
         if (!ignore) setIsLoading(false)
+      })
+
+    getLostDeals()
+      .then((data) => {
+        if (!ignore) setLostDeals(data)
+      })
+      .catch((error: unknown) => {
+        if (ignore) return
+
+        const message = getApiErrorMessage(
+          error,
+          'Não foi possível carregar os negócios perdidos.',
+        )
+        setLostError(message)
+      })
+      .finally(() => {
+        if (!ignore) setIsLoadingLost(false)
       })
 
     return () => {
@@ -297,6 +437,24 @@ export function KanbanBoard() {
   function handleCloseDealDetails() {
     setSelectedDeal(null)
     void loadPipeline({ silent: true })
+    void loadLost({ silent: true })
+  }
+
+  async function handleReopenDeal(deal: Deal) {
+    setReopeningId(deal.id)
+
+    try {
+      await updateDealStatus(deal.id, { status: 'OPEN' })
+      toast.success('Negócio reaberto.')
+      setLostDeals((current) => current.filter((item) => item.id !== deal.id))
+      await loadPipeline({ silent: true })
+    } catch (error) {
+      toast.error(
+        getApiErrorMessage(error, 'Não foi possível reabrir o negócio.'),
+      )
+    } finally {
+      setReopeningId(null)
+    }
   }
 
   async function handleCreateDeal(values: DealFormValues) {
@@ -328,27 +486,107 @@ export function KanbanBoard() {
     0,
   )
 
+  const subtitle =
+    view === 'lost'
+      ? isLoadingLost
+        ? 'Carregando negócios perdidos...'
+        : `${lostDeals.length} ${lostDeals.length === 1 ? 'negócio perdido' : 'negócios perdidos'}`
+      : isLoading
+        ? 'Carregando o pipeline...'
+        : `${openDealsCount} ${openDealsCount === 1 ? 'negócio aberto' : 'negócios abertos'}`
+
   return (
     <section className="flex min-h-0 flex-1 flex-col gap-6">
-      <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-2xl font-semibold tracking-tight">
-            CRM / Negócios
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            {isLoading
-              ? 'Carregando o pipeline...'
-              : `${openDealsCount} ${openDealsCount === 1 ? 'negócio aberto' : 'negócios abertos'}`}
-          </p>
+      <header className="flex flex-col gap-4">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+          <div className="flex flex-col gap-1">
+            <h1 className="text-2xl font-semibold tracking-tight">
+              CRM / Negócios
+            </h1>
+            <p className="text-sm text-muted-foreground">{subtitle}</p>
+          </div>
+
+          {view === 'pipeline' ? (
+            <Button type="button" onClick={() => setIsFormOpen(true)}>
+              <PlusIcon />
+              Novo Negócio
+            </Button>
+          ) : null}
         </div>
 
-        <Button type="button" onClick={() => setIsFormOpen(true)}>
-          <PlusIcon />
-          Novo Negócio
-        </Button>
+        <div
+          role="tablist"
+          aria-label="Visualização do CRM"
+          className="inline-flex w-fit max-w-full items-center gap-1 rounded-lg border border-border bg-muted/50 p-1"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === 'pipeline'}
+            className={cn(
+              'h-8 rounded-md px-3 text-sm font-medium transition-colors',
+              view === 'pipeline'
+                ? 'bg-background text-foreground shadow-sm'
+                : 'text-muted-foreground hover:text-foreground',
+            )}
+            onClick={() => setView('pipeline')}
+          >
+            Funil Ativo
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === 'lost'}
+            className={cn(
+              'inline-flex h-8 items-center gap-2 rounded-md px-3 text-sm font-medium transition-colors',
+              view === 'lost'
+                ? 'bg-background text-foreground shadow-sm'
+                : 'text-muted-foreground hover:text-foreground',
+            )}
+            onClick={() => setView('lost')}
+          >
+            Negócios Perdidos
+            <Badge
+              variant={view === 'lost' ? 'destructive' : 'secondary'}
+              className="h-5 min-w-5 px-1.5 tabular-nums"
+            >
+              {isLoadingLost ? '…' : lostError ? '!' : lostDeals.length}
+            </Badge>
+          </button>
+        </div>
       </header>
 
-      {isLoading ? (
+      {view === 'lost' ? (
+        isLoadingLost ? (
+          <div className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-border bg-card py-24 text-sm text-muted-foreground">
+            <LoaderCircleIcon className="size-4 animate-spin" />
+            Carregando negócios perdidos
+          </div>
+        ) : lostError ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-xl border border-border bg-card py-24 text-center">
+            <BriefcaseIcon
+              className="size-8 text-muted-foreground/50"
+              strokeWidth={1.5}
+            />
+            <p className="max-w-sm text-sm text-muted-foreground">{lostError}</p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void loadLost()}
+            >
+              Tentar de novo
+            </Button>
+          </div>
+        ) : (
+          <LostDealsList
+            deals={lostDeals}
+            reopeningId={reopeningId}
+            onSelect={setSelectedDeal}
+            onReopen={(deal) => void handleReopenDeal(deal)}
+          />
+        )
+      ) : isLoading ? (
         <div className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-border bg-card py-24 text-sm text-muted-foreground">
           <LoaderCircleIcon className="size-4 animate-spin" />
           Carregando pipeline

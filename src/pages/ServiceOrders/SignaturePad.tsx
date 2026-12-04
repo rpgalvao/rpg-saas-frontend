@@ -125,7 +125,7 @@ export function SignaturePad({ disabled = false, onChange }: SignaturePadProps) 
         type="button"
         variant="outline"
         size="xs"
-        className="absolute top-2 right-2 bg-white text-foreground"
+        className="absolute top-2 right-2 border-slate-300 bg-white text-slate-800 shadow-sm hover:bg-slate-100"
         disabled={disabled}
         onClick={clear}
       >

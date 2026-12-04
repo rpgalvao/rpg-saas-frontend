@@ -134,7 +134,7 @@ export function NewOrderSheet({
         onOpenChange(nextOpen)
       }}
     >
-      <SheetContent className="w-full gap-0 overflow-hidden p-0 sm:max-w-lg">
+      <SheetContent className="w-full min-w-0 gap-0 overflow-hidden p-0 sm:max-w-lg">
         <SheetHeader className="border-b px-6 py-5">
           <SheetTitle className="tracking-tight">Nova ordem de serviço</SheetTitle>
           <SheetDescription>
@@ -144,11 +144,11 @@ export function NewOrderSheet({
 
         <Form {...form}>
           <form
-            className="flex min-h-0 flex-1 flex-col"
+            className="flex min-h-0 min-w-0 flex-1 flex-col"
             onSubmit={form.handleSubmit(handleSubmit)}
             noValidate
           >
-            <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-6 py-5">
+            <div className="flex min-w-0 flex-1 flex-col gap-5 overflow-y-auto px-6 py-5">
               {isLoadingData ? (
                 <div className="flex items-center gap-2 text-sm text-muted-foreground">
                   <LoaderCircleIcon className="size-4 animate-spin" />
@@ -179,7 +179,7 @@ export function NewOrderSheet({
                 control={form.control}
                 name="customerId"
                 render={({ field }) => (
-                  <FormItem>
+                  <FormItem className="min-w-0">
                     <FormLabel>Cliente</FormLabel>
                     <Select
                       value={field.value || undefined}
@@ -190,13 +190,24 @@ export function NewOrderSheet({
                       disabled={isBusy}
                     >
                       <FormControl>
-                        <SelectTrigger className="w-full">
-                          <SelectValue placeholder="Selecione o cliente" />
+                        <SelectTrigger className="w-full min-w-0 truncate *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:flex-1 *:data-[slot=select-value]:overflow-hidden *:data-[slot=select-value]:text-ellipsis">
+                          <SelectValue
+                            className="w-full min-w-0 truncate overflow-hidden text-ellipsis whitespace-nowrap"
+                            placeholder="Selecione o cliente"
+                          />
                         </SelectTrigger>
                       </FormControl>
-                      <SelectContent align="start" className="z-[60]">
+                      <SelectContent
+                        align="start"
+                        position="popper"
+                        className="z-[60] max-w-[var(--radix-select-trigger-width)]"
+                      >
                         {customers.map((customer) => (
-                          <SelectItem key={customer.id} value={customer.id}>
+                          <SelectItem
+                            key={customer.id}
+                            value={customer.id}
+                            className="[&>span:last-child]:block! [&>span:last-child]:min-w-0 [&>span:last-child]:truncate"
+                          >
                             {customer.name}
                           </SelectItem>
                         ))}

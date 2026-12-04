@@ -36,27 +36,10 @@ import {
   listEquipments,
   updateEquipment,
   type Equipment,
-  type EquipmentStatus,
 } from '@/services/equipmentService'
 
 import { EquipmentForm } from './EquipmentForm'
-import {
-  equipmentStatusLabels,
-  toEquipmentPayload,
-  type EquipmentFormValues,
-} from './schema'
-
-const statusBadgeClass: Record<EquipmentStatus, string> = {
-  INSTALADO:
-    'border-violet-500/20 bg-violet-500/10 text-violet-700 dark:text-violet-300',
-  RECEBIDO: 'border-border bg-muted text-muted-foreground',
-  EM_ANALISE:
-    'border-amber-500/20 bg-amber-500/10 text-amber-700 dark:text-amber-300',
-  REPARO: 'border-sky-500/20 bg-sky-500/10 text-sky-700 dark:text-sky-300',
-  FINALIZADO:
-    'border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
-  OS_CANCELADA: 'border-destructive/20 bg-destructive/10 text-destructive',
-}
+import { toEquipmentPayload, type EquipmentFormValues } from './schema'
 
 export function EquipmentsTab() {
   const [equipments, setEquipments] = useState<Equipment[]>([])
@@ -137,7 +120,6 @@ export function EquipmentsTab() {
         equipment.serial_number,
         equipment.model?.name,
         equipment.customer?.name,
-        equipmentStatusLabels[equipment.status],
       ]
         .filter((value): value is string => Boolean(value))
         .join(' ')
@@ -252,9 +234,6 @@ export function EquipmentsTab() {
               <TableHead className="px-4 text-xs font-medium tracking-wide text-muted-foreground">
                 Cliente
               </TableHead>
-              <TableHead className="w-36 px-4 text-xs font-medium tracking-wide text-muted-foreground">
-                Status
-              </TableHead>
               <TableHead className="w-24 px-4 text-right text-xs font-medium tracking-wide text-muted-foreground">
                 Ações
               </TableHead>
@@ -263,7 +242,7 @@ export function EquipmentsTab() {
           <TableBody>
             {isLoading ? (
               <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={5} className="px-4 py-16">
+                <TableCell colSpan={4} className="px-4 py-16">
                   <div className="flex items-center justify-center gap-2 text-sm text-muted-foreground">
                     <LoaderCircleIcon className="size-4 animate-spin" />
                     Carregando equipamentos
@@ -272,7 +251,7 @@ export function EquipmentsTab() {
               </TableRow>
             ) : loadError ? (
               <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={5} className="px-4 py-16">
+                <TableCell colSpan={4} className="px-4 py-16">
                   <div className="mx-auto flex max-w-sm flex-col items-center gap-3 text-center">
                     <p className="text-sm text-muted-foreground">{loadError}</p>
                     <Button
@@ -288,7 +267,7 @@ export function EquipmentsTab() {
               </TableRow>
             ) : filteredEquipments.length === 0 ? (
               <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={5} className="px-4 py-16">
+                <TableCell colSpan={4} className="px-4 py-16">
                   <div className="mx-auto flex max-w-sm flex-col items-center gap-3 text-center">
                     <div className="flex size-10 items-center justify-center rounded-lg border border-border bg-muted text-muted-foreground">
                       <MonitorSmartphoneIcon
@@ -332,14 +311,6 @@ export function EquipmentsTab() {
                     ) : (
                       <Badge variant="secondary">Em Estoque/Oficina</Badge>
                     )}
-                  </TableCell>
-                  <TableCell className="px-4">
-                    <Badge
-                      variant="outline"
-                      className={statusBadgeClass[equipment.status]}
-                    >
-                      {equipmentStatusLabels[equipment.status]}
-                    </Badge>
                   </TableCell>
                   <TableCell className="px-4">
                     <div className="flex items-center justify-end gap-1">

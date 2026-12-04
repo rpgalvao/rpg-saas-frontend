@@ -3,6 +3,8 @@ import {
   FileCheckIcon,
   FileTextIcon,
   LoaderCircleIcon,
+  MailIcon,
+  MessageCircleIcon,
   PlusIcon,
   Trash2Icon,
   UserIcon,
@@ -67,6 +69,7 @@ import {
 } from '@/components/ui/table'
 import { formatCurrency } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
+import { api } from '@/services/api'
 import { updateDealStatus, type Deal } from '@/services/crmService'
 import { listEquipments, type Equipment } from '@/services/equipmentService'
 import {
@@ -156,6 +159,50 @@ function formatQuoteDate(value: string | null | undefined) {
 function quoteLabel(quote: Quote) {
   if (quote.notes?.trim()) return quote.notes.trim()
   return `Orçamento ${quote.id.slice(0, 8)}`
+}
+
+function formatItemQuantity(quantity: number) {
+  const value = Number(quantity)
+  if (!Number.isFinite(value)) return String(quantity)
+
+  return new Intl.NumberFormat('pt-BR', {
+    maximumFractionDigits: 2,
+  }).format(value)
+}
+
+function buildQuoteShareMessage(deal: Deal, quote: Quote) {
+  const customerName = deal.customer?.name?.trim() || 'cliente'
+  const title = quoteLabel(quote)
+  const itemLines =
+    quote.items.length > 0
+      ? quote.items.map(
+          (item) =>
+            `• ${formatItemQuantity(item.quantity)}x ${item.description} - ${formatCurrency(item.totalPrice)}`,
+        )
+      : ['• Nenhum item informado']
+
+  const lines = [
+    `Olá, ${customerName}!`,
+    '',
+    `Segue a proposta "${title}" referente ao negócio "${deal.title}":`,
+    '',
+    ...itemLines,
+    '',
+    `Total: ${formatCurrency(quote.totalAmount)}`,
+  ]
+
+  if (quote.validUntil) {
+    const validity = formatQuoteDate(quote.validUntil)
+    if (validity !== '—') lines.push(`Validade: ${validity}`)
+  }
+
+  return lines.join('\n')
+}
+
+function toWhatsAppPhone(value: string) {
+  const digits = value.replace(/\D/g, '')
+  if (digits.length === 10 || digits.length === 11) return `55${digits}`
+  return digits
 }
 
 function isQuoteStatus(value: string): value is QuoteStatus {
@@ -698,6 +745,7 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
   const [quoteToDelete, setQuoteToDelete] = useState<Quote | null>(null)
   const [isDeletingQuote, setIsDeletingQuote] = useState(false)
   const [pendingItemId, setPendingItemId] = useState<string | null>(null)
+  const [pdfQuoteId, setPdfQuoteId] = useState<string | null>(null)
   const [parts, setParts] = useState<Part[]>([])
   const [isLoadingParts, setIsLoadingParts] = useState(true)
   const [partQuery, setPartQuery] = useState('')
@@ -1106,6 +1154,71 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
     }
   }
 
+  async function handleOpenQuotePdf(quote: Quote) {
+    if (pdfQuoteId) return
+
+    setPdfQuoteId(quote.id)
+
+    try {
+      const response = await api.get<Blob>(`/quotes/${quote.id}/pdf`, {
+        responseType: 'blob',
+      })
+      const url = window.URL.createObjectURL(
+        new Blob([response.data], { type: 'application/pdf' }),
+      )
+      const opened = window.open(url, '_blank', 'noopener,noreferrer')
+
+      if (!opened) {
+        window.URL.revokeObjectURL(url)
+        toast.error(
+          'Não foi possível abrir o PDF. Verifique o bloqueio de pop-ups.',
+        )
+        return
+      }
+
+      window.setTimeout(() => window.URL.revokeObjectURL(url), 60_000)
+    } catch (error) {
+      toast.error(
+        getApiErrorMessage(error, 'Não foi possível gerar o PDF do orçamento.'),
+      )
+    } finally {
+      setPdfQuoteId(null)
+    }
+  }
+
+  function handleShareWhatsApp(quote: Quote) {
+    const phone =
+      deal.customer?.mobilePhone ||
+      deal.customer?.phone ||
+      quote.customer?.mobilePhone ||
+      quote.customer?.phone
+    const cleanPhone = phone ? toWhatsAppPhone(phone) : ''
+
+    if (!cleanPhone) {
+      toast.warning('Cliente sem telefone/WhatsApp cadastrado')
+      return
+    }
+
+    const message = buildQuoteShareMessage(deal, quote)
+    window.open(
+      `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`,
+      '_blank',
+      'noopener,noreferrer',
+    )
+  }
+
+  function handleShareEmail(quote: Quote) {
+    const email = deal.customer?.email?.trim() || quote.customer?.email?.trim()
+
+    if (!email) {
+      toast.warning('Cliente sem e-mail cadastrado')
+      return
+    }
+
+    const message = buildQuoteShareMessage(deal, quote)
+    window.location.href = `mailto:${email}?subject=${encodeURIComponent(`Orçamento: ${deal.title}`)}&body=${encodeURIComponent(message)}`
+  }
+
   function keepSheetOpen(event: { target: EventTarget | null; preventDefault: () => void }) {
     if (isNestedOverlayTarget(event.target)) event.preventDefault()
   }
@@ -1124,7 +1237,7 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
         onInteractOutside={keepSheetOpen}
         onFocusOutside={keepSheetOpen}
       >
-        <SheetHeader className="border-b px-6 py-5 pr-12">
+        <SheetHeader className="min-w-0 border-b px-6 py-5 pr-12">
           <SheetTitle className="truncate tracking-tight">
             {deal.title}
           </SheetTitle>
@@ -1134,7 +1247,7 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
                 {formatCurrency(estimatedValue)}
               </p>
               {deal.customer?.name ? (
-                <p className="flex items-center gap-1.5">
+                <p className="flex min-w-0 items-center gap-1.5">
                   <UserIcon className="size-3.5 shrink-0" strokeWidth={1.75} />
                   <span className="truncate">{deal.customer.name}</span>
                 </p>
@@ -1249,13 +1362,59 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
                           }}
                         >
                           <TableCell className="px-3 py-3">
-                            <div className="min-w-0">
-                              <p className="truncate text-sm font-medium">
-                                {quoteLabel(quote)}
-                              </p>
-                              <p className="truncate font-mono text-[11px] text-muted-foreground">
-                                {quote.id.slice(0, 8)}
-                              </p>
+                            <div className="flex min-w-44 flex-col gap-2">
+                              <div className="min-w-0">
+                                <p className="truncate text-sm font-medium">
+                                  {quoteLabel(quote)}
+                                </p>
+                                <p className="truncate font-mono text-[11px] text-muted-foreground">
+                                  {quote.id.slice(0, 8)}
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="outline"
+                                  disabled={pdfQuoteId === quote.id}
+                                  onClick={(event) => {
+                                    event.stopPropagation()
+                                    void handleOpenQuotePdf(quote)
+                                  }}
+                                >
+                                  {pdfQuoteId === quote.id ? (
+                                    <LoaderCircleIcon className="size-3 animate-spin" />
+                                  ) : (
+                                    <FileTextIcon />
+                                  )}
+                                  PDF
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="outline"
+                                  className="border-emerald-600/30 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800 dark:text-emerald-400 dark:hover:bg-emerald-950/40"
+                                  onClick={(event) => {
+                                    event.stopPropagation()
+                                    handleShareWhatsApp(quote)
+                                  }}
+                                >
+                                  <MessageCircleIcon />
+                                  WhatsApp
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="outline"
+                                  onClick={(event) => {
+                                    event.stopPropagation()
+                                    handleShareEmail(quote)
+                                  }}
+                                >
+                                  <MailIcon />
+                                  E-mail
+                                </Button>
+                              </div>
                             </div>
                           </TableCell>
                           <TableCell

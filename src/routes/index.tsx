@@ -61,7 +61,9 @@ export function AppRoutes() {
         <Route path="/" element={<DashboardPage />} />
         <Route path="/clientes" element={<CustomersPage />} />
         <Route path="/crm" element={<CRMPage />} />
-        <Route path="/usuarios" element={<UsersPage />} />
+        <Route element={<RoleRoute allowedRoles={['ADMIN', 'SUPER_ADMIN']} />}>
+          <Route path="/usuarios" element={<UsersPage />} />
+        </Route>
         <Route path="/equipamentos" element={<EquipmentsPage />} />
         <Route path="/checklists" element={<ChecklistTemplatesPage />} />
         <Route path="/estoque" element={<InventoryPage />} />

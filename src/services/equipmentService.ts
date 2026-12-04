@@ -2,7 +2,6 @@ import axios from 'axios';
 
 import { api } from '@/services/api';
 
-// 🟢 Adicionamos todos os status aqui
 export type EquipmentStatus =
   | 'INSTALADO'
   | 'RECEBIDO'
@@ -10,8 +9,6 @@ export type EquipmentStatus =
   | 'REPARO'
   | 'FINALIZADO'
   | 'OS_CANCELADA';
-
-export type EquipmentWritableStatus = EquipmentStatus;
 
 export type Equipment = {
   id: string;
@@ -28,7 +25,6 @@ export type EquipmentPayload = {
   serial_number: string;
   modelId: string;
   customerId?: string | null;
-  status?: EquipmentWritableStatus;
 };
 
 type ApiSuccess<T> = {

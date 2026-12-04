@@ -99,7 +99,7 @@ export function DealForm({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="min-w-0 overflow-hidden sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Novo Negócio</DialogTitle>
           <DialogDescription>
@@ -109,7 +109,7 @@ export function DealForm({
 
         <Form {...form}>
           <form
-            className="flex flex-col gap-4"
+            className="flex min-w-0 flex-col gap-4"
             onSubmit={form.handleSubmit((values) => void onSubmit(values))}
           >
             <FormField
@@ -158,7 +158,7 @@ export function DealForm({
               control={form.control}
               name="customerId"
               render={({ field }) => (
-                <FormItem>
+                <FormItem className="min-w-0">
                   <FormLabel>Cliente</FormLabel>
                   <Select
                     value={field.value || undefined}
@@ -166,8 +166,9 @@ export function DealForm({
                     disabled={isSubmitting || isLoadingCustomers}
                   >
                     <FormControl>
-                      <SelectTrigger className="w-full">
+                      <SelectTrigger className="w-full min-w-0 truncate *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:flex-1 *:data-[slot=select-value]:overflow-hidden *:data-[slot=select-value]:text-ellipsis">
                         <SelectValue
+                          className="w-full min-w-0 truncate overflow-hidden text-ellipsis whitespace-nowrap"
                           placeholder={
                             isLoadingCustomers
                               ? 'Carregando clientes...'
@@ -176,9 +177,16 @@ export function DealForm({
                         />
                       </SelectTrigger>
                     </FormControl>
-                    <SelectContent>
+                    <SelectContent
+                      position="popper"
+                      className="max-w-[var(--radix-select-trigger-width)]"
+                    >
                       {customers.map((customer) => (
-                        <SelectItem key={customer.id} value={customer.id}>
+                        <SelectItem
+                          key={customer.id}
+                          value={customer.id}
+                          className="[&>span:last-child]:block! [&>span:last-child]:min-w-0 [&>span:last-child]:truncate"
+                        >
                           {customer.name}
                         </SelectItem>
                       ))}

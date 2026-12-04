@@ -18,9 +18,11 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
 	const { user } = useAuth();
 	const tenant = user?.tenant;
 	const tenantName = tenant?.tradeName || tenant?.name || "RPG SaaS";
-	const visibleItems = navItems.filter(
-		(item) => item.to !== "/checklists" || user?.role !== "TECHNICIAN",
-	);
+	const visibleItems = navItems.filter((item) => {
+		if (item.to === "/usuarios") return user?.role === "ADMIN";
+		if (item.to === "/checklists") return user?.role !== "TECHNICIAN";
+		return true;
+	});
 
 	return (
 		<aside

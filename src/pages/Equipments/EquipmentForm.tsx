@@ -40,9 +40,7 @@ import {
 
 import {
   equipmentFormSchema,
-  equipmentStatusLabels,
   toEquipmentFormValues,
-  writableEquipmentStatuses,
   type EquipmentFormValues,
 } from './schema'
 
@@ -82,7 +80,7 @@ export function EquipmentForm({
     Promise.all([listEquipmentModels(), listCustomers()])
       .then(([modelList, customerList]) => {
         if (ignore) return
-        setModels(modelList.filter((model) => model.active))
+        setModels(modelList.filter((model) => model.active !== false))
         setCustomers(customerList.filter((customer) => customer.active))
       })
       .catch((error: unknown) => {
@@ -150,16 +148,6 @@ export function EquipmentForm({
     ]
   }, [customers, equipment])
 
-  const statusOptions = useMemo(() => {
-    const current = equipment?.status
-
-    if (current && !writableEquipmentStatuses.some((status) => status === current)) {
-      return [current, ...writableEquipmentStatuses]
-    }
-
-    return [...writableEquipmentStatuses]
-  }, [equipment])
-
   const isBusy = isSubmitting || isLoadingOptions
 
   return (
@@ -170,7 +158,7 @@ export function EquipmentForm({
         onOpenChange(nextOpen)
       }}
     >
-      <SheetContent className="w-full gap-0 overflow-hidden p-0 sm:max-w-md">
+      <SheetContent className="w-full min-w-0 gap-0 overflow-hidden p-0 sm:max-w-md">
         <SheetHeader className="border-b px-6 py-5">
           <SheetTitle className="tracking-tight">
             {equipment ? 'Editar equipamento' : 'Novo equipamento'}
@@ -184,11 +172,11 @@ export function EquipmentForm({
 
         <Form {...form}>
           <form
-            className="flex min-h-0 flex-1 flex-col"
+            className="flex min-h-0 min-w-0 flex-1 flex-col"
             onSubmit={form.handleSubmit(onSubmit)}
             noValidate
           >
-            <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-6 py-5">
+            <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-5">
               {isLoadingOptions ? (
                 <div className="flex items-center gap-2 text-sm text-muted-foreground">
                   <LoaderCircleIcon className="size-4 animate-spin" />
@@ -276,7 +264,7 @@ export function EquipmentForm({
                 control={form.control}
                 name="customerId"
                 render={({ field }) => (
-                  <FormItem>
+                  <FormItem className="min-w-0">
                     <FormLabel>Cliente</FormLabel>
                     <Select
                       value={field.value || STOCK_VALUE}
@@ -286,16 +274,26 @@ export function EquipmentForm({
                       disabled={isBusy}
                     >
                       <FormControl>
-                        <SelectTrigger className="w-full">
-                          <SelectValue placeholder="Em estoque/oficina" />
+                        <SelectTrigger className="w-full min-w-0 truncate *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:flex-1 *:data-[slot=select-value]:overflow-hidden *:data-[slot=select-value]:text-ellipsis">
+                          <SelectValue
+                            className="w-full min-w-0 truncate overflow-hidden text-ellipsis whitespace-nowrap"
+                            placeholder="Em estoque/oficina"
+                          />
                         </SelectTrigger>
                       </FormControl>
-                      <SelectContent position="popper">
+                      <SelectContent
+                        position="popper"
+                        className="max-w-[var(--radix-select-trigger-width)]"
+                      >
                         <SelectItem value={STOCK_VALUE}>
                           Em estoque/oficina
                         </SelectItem>
                         {customerOptions.map((customer) => (
-                          <SelectItem key={customer.id} value={customer.id}>
+                          <SelectItem
+                            key={customer.id}
+                            value={customer.id}
+                            className="[&>span:last-child]:block! [&>span:last-child]:min-w-0 [&>span:last-child]:truncate"
+                          >
                             {customer.name}
                           </SelectItem>
                         ))}
@@ -304,35 +302,6 @@ export function EquipmentForm({
                     <FormDescription>
                       Opcional. Sem cliente, o equipamento fica em estoque ou na oficina.
                     </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
-                name="status"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Status</FormLabel>
-                    <Select
-                      value={field.value}
-                      onValueChange={field.onChange}
-                      disabled={isBusy}
-                    >
-                      <FormControl>
-                        <SelectTrigger className="w-full">
-                          <SelectValue />
-                        </SelectTrigger>
-                      </FormControl>
-                      <SelectContent position="popper">
-                        {statusOptions.map((status) => (
-                          <SelectItem key={status} value={status}>
-                            {equipmentStatusLabels[status]}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
                     <FormMessage />
                   </FormItem>
                 )}
