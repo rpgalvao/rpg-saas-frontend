@@ -248,7 +248,10 @@ export function CustomerForm({
         onOpenChange(nextOpen)
       }}
     >
-      <SheetContent className="w-full gap-0 overflow-hidden p-0 sm:max-w-lg">
+      <SheetContent
+        overlayClassName="z-[70]"
+        className="z-[70] w-full gap-0 overflow-hidden p-0 sm:max-w-lg"
+      >
         <SheetHeader className="border-b px-6 py-5">
           <SheetTitle className="tracking-tight">
             {customer ? 'Editar cliente' : 'Novo cliente'}
@@ -415,7 +418,7 @@ export function CustomerForm({
                               <SelectValue placeholder="Selecione a origem" />
                             </SelectTrigger>
                           </FormControl>
-                          <SelectContent>
+                          <SelectContent className="z-[80]">
                             <SelectItem value={NO_LEAD_SOURCE}>
                               Não informado
                             </SelectItem>

@@ -59,7 +59,7 @@ function isLowStock(part: Part) {
 
 export function PartsTab() {
   const { user } = useAuth()
-  const isAdmin = user?.role === 'ADMIN'
+  const isAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(user?.role || '')
   const columnCount = isAdmin ? 8 : 7
   const [parts, setParts] = useState<Part[]>([])
   const [search, setSearch] = useState('')

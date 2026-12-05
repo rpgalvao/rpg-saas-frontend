@@ -17,7 +17,7 @@ export type Equipment = {
   customerId: string | null;
   status: EquipmentStatus;
   active: boolean;
-  model?: { id?: string; name: string; } | null;
+  model?: { id?: string; name: string; brand?: string | null } | null;
   customer?: { id?: string; name: string; } | null;
 };
 

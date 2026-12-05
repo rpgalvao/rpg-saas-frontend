@@ -5,7 +5,7 @@ import {
   SearchIcon,
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import {
@@ -67,6 +67,7 @@ const headClassName =
   'px-4 text-xs font-medium tracking-wide text-muted-foreground'
 
 export function MasterPanelPage() {
+  const navigate = useNavigate()
   const [tenants, setTenants] = useState<MasterTenant[]>([])
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
@@ -354,12 +355,15 @@ export function MasterPanelPage() {
                 const isPending = pendingIds.has(tenant.id)
 
                 return (
-                  <TableRow key={tenant.id}>
+                  <TableRow
+                    key={tenant.id}
+                    className="cursor-pointer hover:bg-muted/50 transition-colors"
+                    onClick={() => navigate(`/rpg-admin/tenant/${tenant.id}`)}
+                  >
                     <TableCell className="px-4">
-                      <Link
-                        to={`/rpg-admin/tenant/${tenant.id}`}
+                      <div
                         className={cn(
-                          'flex min-w-0 items-center gap-3 transition-opacity hover:opacity-80',
+                          'flex min-w-0 items-center gap-3',
                           !tenant.active && 'opacity-50',
                         )}
                       >
@@ -368,7 +372,7 @@ export function MasterPanelPage() {
                         </span>
                         <span
                           className={cn(
-                            'truncate font-medium text-foreground underline-offset-4 hover:underline',
+                            'truncate font-medium text-foreground',
                             !tenant.active &&
                               'line-through decoration-muted-foreground/40',
                           )}
@@ -376,22 +380,18 @@ export function MasterPanelPage() {
                         >
                           {tenant.name}
                         </span>
-                      </Link>
+                      </div>
                     </TableCell>
                     <TableCell
                       className={cn(
-                        'px-4 text-muted-foreground transition-opacity',
+                        'px-4 text-muted-foreground',
                         !tenant.active && 'opacity-50',
                       )}
                     >
                       {tenant.tradeName ? (
-                        <Link
-                          to={`/rpg-admin/tenant/${tenant.id}`}
-                          className="block truncate underline-offset-4 hover:text-foreground hover:underline"
-                          title={tenant.tradeName}
-                        >
+                        <span className="block truncate" title={tenant.tradeName}>
                           {tenant.tradeName}
-                        </Link>
+                        </span>
                       ) : (
                         <span className="block truncate">—</span>
                       )}
@@ -431,7 +431,10 @@ export function MasterPanelPage() {
                         </Badge>
                       )}
                     </TableCell>
-                    <TableCell className="px-4">
+                    <TableCell
+                      className="px-4"
+                      onClick={(event) => event.stopPropagation()}
+                    >
                       <div className="flex items-center justify-end gap-2">
                         {isPending ? (
                           <LoaderCircleIcon className="size-3.5 animate-spin text-muted-foreground" />

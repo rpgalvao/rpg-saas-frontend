@@ -12,6 +12,7 @@ import { ForgotPasswordPage } from '@/pages/ForgotPassword'
 import { InventoryPage } from '@/pages/Inventory'
 import { LoginPage } from '@/pages/Login'
 import { MasterPanelPage } from '@/pages/MasterPanel'
+import { QuotesPage } from '@/pages/QuotesPage'
 import { TenantDetailsPage } from '@/pages/MasterPanel/TenantDetails'
 import { ResetPasswordPage } from '@/pages/ResetPassword'
 import { ServiceOrderDetailsPage } from '@/pages/ServiceOrders/Details'
@@ -61,6 +62,13 @@ export function AppRoutes() {
         <Route path="/" element={<DashboardPage />} />
         <Route path="/clientes" element={<CustomersPage />} />
         <Route path="/crm" element={<CRMPage />} />
+        <Route
+          element={
+            <RoleRoute allowedRoles={['ADMIN', 'TECHNICIAN', 'SUPER_ADMIN']} />
+          }
+        >
+          <Route path="/quotes" element={<QuotesPage />} />
+        </Route>
         <Route element={<RoleRoute allowedRoles={['ADMIN', 'SUPER_ADMIN']} />}>
           <Route path="/usuarios" element={<UsersPage />} />
         </Route>
@@ -86,6 +94,7 @@ export function AppRoutes() {
               item.to !== '/' &&
               item.to !== '/clientes' &&
               item.to !== '/crm' &&
+              item.to !== '/quotes' &&
               item.to !== '/usuarios' &&
               item.to !== '/equipamentos' &&
               item.to !== '/checklists' &&

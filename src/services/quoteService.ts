@@ -24,6 +24,7 @@ export type QuoteServiceOrder = {
 
 export type Quote = {
   id: string
+  number?: number | null
   status: QuoteStatus | string
   validUntil: string | null
   totalAmount: number
@@ -39,6 +40,12 @@ export type Quote = {
     email: string | null
     phone: string | null
     mobilePhone: string | null
+    document?: string | null
+  } | null
+  deal?: {
+    id?: string
+    title?: string | null
+    estimatedValue?: number | string | null
   } | null
 }
 
@@ -81,6 +88,38 @@ export async function listQuotesByDeal(dealId: string) {
   }
 
   return data.data
+}
+
+function readQuoteList(payload: unknown): Quote[] | null {
+  if (Array.isArray(payload)) return payload as Quote[]
+
+  if (!payload || typeof payload !== 'object') return null
+
+  const data = (payload as { data?: unknown }).data
+  if (Array.isArray(data)) return data as Quote[]
+
+  if (data && typeof data === 'object') {
+    const nested = (data as { data?: unknown }).data
+    if (Array.isArray(nested)) return nested as Quote[]
+  }
+
+  return null
+}
+
+export async function listQuotes(params?: { search?: string; status?: string }) {
+  const { data } = await api.get<unknown>('/quotes', {
+    params: {
+      ...(params?.search ? { search: params.search } : {}),
+      ...(params?.status ? { status: params.status } : {}),
+    },
+  })
+
+  const quotes = readQuoteList(data)
+  if (!quotes) {
+    throw new Error('Resposta de orçamentos inválida.')
+  }
+
+  return quotes
 }
 
 export async function createQuote(payload: CreateQuotePayload) {
@@ -130,6 +169,19 @@ export async function convertQuoteToServiceOrder(
     throw new Error(
       data.message || 'Não foi possível gerar a ordem de serviço.',
     )
+  }
+
+  return data.data
+}
+
+export async function updateQuote(
+  quoteId: string,
+  payload: { validUntil?: string | null; notes?: string | null },
+) {
+  const { data } = await api.patch<ApiSuccess<Quote>>(`/quotes/${quoteId}`, payload)
+
+  if (!data.success || !data.data) {
+    throw new Error('Não foi possível atualizar o orçamento.')
   }
 
   return data.data

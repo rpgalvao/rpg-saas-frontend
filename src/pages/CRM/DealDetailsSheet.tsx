@@ -1,4 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod'
+import axios from 'axios'
 import {
   FileCheckIcon,
   FileTextIcon,
@@ -71,7 +72,12 @@ import { formatCurrency } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
 import { api } from '@/services/api'
 import { updateDealStatus, type Deal } from '@/services/crmService'
-import { listEquipments, type Equipment } from '@/services/equipmentService'
+import { type Equipment } from '@/services/equipmentService'
+import {
+  createEquipmentModel,
+  listEquipmentModels,
+  type EquipmentModel,
+} from '@/services/equipmentModelService'
 import {
   getAvailableStock,
   listParts,
@@ -85,6 +91,7 @@ import {
   deleteQuoteItem,
   getApiErrorMessage,
   listQuotesByDeal,
+  updateQuote,
   updateQuoteItem,
   updateQuoteStatus,
   type ConvertQuoteToServiceOrderPayload,
@@ -156,9 +163,14 @@ function formatQuoteDate(value: string | null | undefined) {
   return dateFormatter.format(date)
 }
 
+function formatQuoteSequence(quote: Quote) {
+  return `Orçamento #${String(quote.number || 0).padStart(4, '0')}`
+}
+
 function quoteLabel(quote: Quote) {
-  if (quote.notes?.trim()) return quote.notes.trim()
-  return `Orçamento ${quote.id.slice(0, 8)}`
+  const notes = quote.notes?.trim()
+  const sequence = formatQuoteSequence(quote)
+  return notes ? `${sequence} · ${notes}` : sequence
 }
 
 function formatItemQuantity(quantity: number) {
@@ -172,7 +184,7 @@ function formatItemQuantity(quantity: number) {
 
 function buildQuoteShareMessage(deal: Deal, quote: Quote) {
   const customerName = deal.customer?.name?.trim() || 'cliente'
-  const title = quoteLabel(quote)
+  const notes = quote.notes?.trim()
   const itemLines =
     quote.items.length > 0
       ? quote.items.map(
@@ -184,7 +196,8 @@ function buildQuoteShareMessage(deal: Deal, quote: Quote) {
   const lines = [
     `Olá, ${customerName}!`,
     '',
-    `Segue a proposta "${title}" referente ao negócio "${deal.title}":`,
+    `Segue o ${formatQuoteSequence(quote)} referente ao negócio "${deal.title}":`,
+    ...(notes ? [`Proposta: ${notes}`] : []),
     '',
     ...itemLines,
     '',
@@ -207,6 +220,35 @@ function toWhatsAppPhone(value: string) {
 
 function isQuoteStatus(value: string): value is QuoteStatus {
   return QUOTE_STATUS_OPTIONS.some((option) => option.value === value)
+}
+
+const COMPLETE_VALID_UNTIL = /^(\d{4})-(\d{2})-(\d{2})$/
+
+function savedValidUntil(quote: Quote) {
+  return quote.validUntil ? quote.validUntil.slice(0, 10) : ''
+}
+
+function isCompleteValidUntil(value: string) {
+  if (value === '') return true
+
+  const match = COMPLETE_VALID_UNTIL.exec(value)
+  if (!match) return false
+
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+
+  if (year < 2000 || month < 1 || month > 12 || day < 1 || day > 31) {
+    return false
+  }
+
+  const date = new Date(Date.UTC(year, month - 1, day))
+
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  )
 }
 
 function readEstimatedValue(quote: Quote) {
@@ -264,10 +306,113 @@ const GENERAL_EQUIPMENT = '__none__'
 
 type EquipmentMode = 'existing' | 'quick'
 
-function equipmentOptionLabel(equipment: Equipment) {
+function equipmentOptionLabel(
+  equipment: Equipment,
+  customerId?: string | null,
+) {
+  const brand = equipment.model?.brand?.trim()
+  const name = equipment.model?.name?.trim() || 'Equipamento'
   const serial = equipment.serial_number?.trim() || 'Não informado'
-  const model = equipment.model?.name?.trim() || 'Não informado'
-  return `${serial} · ${model}`
+  const label = `${brand ? `${brand} ` : ''}${name} - S/N: ${serial}`
+
+  if (customerId && equipment.customerId === customerId) {
+    return `${label} (Cliente)`
+  }
+
+  return label
+}
+
+function readEquipmentList(payload: unknown): Equipment[] | null {
+  if (Array.isArray(payload)) return payload as Equipment[]
+
+  if (!payload || typeof payload !== 'object') return null
+
+  const data = (payload as { data?: unknown }).data
+  if (Array.isArray(data)) return data as Equipment[]
+
+  if (data && typeof data === 'object') {
+    const nested = (data as { data?: unknown }).data
+    if (Array.isArray(nested)) return nested as Equipment[]
+  }
+
+  return null
+}
+
+async function fetchTenantEquipments() {
+  try {
+    const response = await api.get<unknown>('/equipments')
+    const list = readEquipmentList(response.data)
+
+    if (list) return list
+  } catch (error) {
+    const missingRoute =
+      axios.isAxiosError(error) && error.response?.status === 404
+
+    if (!missingRoute) throw error
+  }
+
+  const response = await api.get<unknown>('/equipment')
+  const list = readEquipmentList(response.data)
+
+  if (!list) {
+    throw new Error('Resposta de equipamentos inválida.')
+  }
+
+  return list
+}
+
+function sortEquipments(items: Equipment[], customerId: string | null) {
+  return items
+    .filter((item) => item?.active !== false && item?.id)
+    .sort((left, right) => {
+      const leftOwned = Boolean(customerId && left.customerId === customerId)
+      const rightOwned = Boolean(customerId && right.customerId === customerId)
+
+      if (leftOwned !== rightOwned) return leftOwned ? -1 : 1
+
+      return equipmentOptionLabel(left, customerId).localeCompare(
+        equipmentOptionLabel(right, customerId),
+        'pt-BR',
+      )
+    })
+}
+
+function readModelConflictMessage(error: unknown) {
+  if (!axios.isAxiosError(error)) return null
+
+  const status = error.response?.status
+  if (status !== 400 && status !== 409) return null
+
+  const data: unknown = error.response?.data
+  if (typeof data === 'string' && data.trim()) return data.trim()
+
+  if (data && typeof data === 'object') {
+    const record = data as Record<string, unknown>
+    const candidates = [record.message, record.error, record.detail]
+
+    for (const candidate of candidates) {
+      if (typeof candidate === 'string' && candidate.trim()) {
+        return candidate.trim()
+      }
+
+      if (Array.isArray(candidate)) {
+        const text = candidate
+          .filter(
+            (item): item is string =>
+              typeof item === 'string' && item.trim().length > 0,
+          )
+          .join(' ')
+
+        if (text) return text
+      }
+    }
+  }
+
+  return 'Já existe um modelo com este nome e marca.'
+}
+
+function equipmentModelLabel(model: Pick<EquipmentModel, 'brand' | 'name'>) {
+  return `${model.brand ? model.brand + ' - ' : ''}${model.name}`
 }
 
 function ConvertQuoteDialog({
@@ -285,25 +430,27 @@ function ConvertQuoteDialog({
 }) {
   const [mode, setMode] = useState<EquipmentMode>('existing')
   const [equipments, setEquipments] = useState<Equipment[]>([])
-  const [isLoadingEquipments, setIsLoadingEquipments] = useState(Boolean(customerId))
+  const [isLoadingEquipments, setIsLoadingEquipments] = useState(true)
   const [selectedEquipmentId, setSelectedEquipmentId] = useState(GENERAL_EQUIPMENT)
-  const [name, setName] = useState('')
-  const [brandModel, setBrandModel] = useState('')
+  const [models, setModels] = useState<EquipmentModel[]>([])
+  const [isLoadingModels, setIsLoadingModels] = useState(true)
+  const [modelQuery, setModelQuery] = useState('')
+  const [selectedModelId, setSelectedModelId] = useState('')
   const [serialNumber, setSerialNumber] = useState('')
+  const [isModelDialogOpen, setIsModelDialogOpen] = useState(false)
+  const [newModelName, setNewModelName] = useState('')
+  const [newModelBrand, setNewModelBrand] = useState('')
+  const [isCreatingModel, setIsCreatingModel] = useState(false)
 
   useEffect(() => {
-    if (!open || !customerId) return
+    if (!open) return
 
     let ignore = false
 
-    listEquipments()
+    fetchTenantEquipments()
       .then((data) => {
         if (ignore) return
-        setEquipments(
-          (data || []).filter(
-            (item) => item?.active !== false && item?.customerId === customerId,
-          ),
-        )
+        setEquipments(sortEquipments(data, customerId))
       })
       .catch((error: unknown) => {
         if (ignore) return
@@ -311,7 +458,7 @@ function ConvertQuoteDialog({
         toast.error(
           getApiErrorMessage(
             error,
-            'Não foi possível carregar os equipamentos do cliente.',
+            'Não foi possível carregar os equipamentos.',
           ),
         )
       })
@@ -323,6 +470,55 @@ function ConvertQuoteDialog({
       ignore = true
     }
   }, [open, customerId])
+
+  useEffect(() => {
+    if (!open) return
+
+    let ignore = false
+
+    listEquipmentModels()
+      .then((data) => {
+        if (ignore) return
+        setModels(
+          data
+            .filter((model) => model.active !== false)
+            .sort((left, right) =>
+              equipmentModelLabel(left).localeCompare(
+                equipmentModelLabel(right),
+                'pt-BR',
+              ),
+            ),
+        )
+      })
+      .catch((error: unknown) => {
+        if (ignore) return
+        setModels([])
+        toast.error(
+          getApiErrorMessage(
+            error,
+            'Não foi possível carregar os modelos de equipamento.',
+          ),
+        )
+      })
+      .finally(() => {
+        if (!ignore) setIsLoadingModels(false)
+      })
+
+    return () => {
+      ignore = true
+    }
+  }, [open])
+
+  const visibleModels = models.filter((model) => {
+    if (model.id === selectedModelId) return true
+
+    const query = modelQuery.trim().toLocaleLowerCase('pt-BR')
+    if (!query) return true
+
+    return equipmentModelLabel(model)
+      .toLocaleLowerCase('pt-BR')
+      .includes(query)
+  })
 
   function handleSubmit() {
     if (mode === 'existing') {
@@ -336,18 +532,16 @@ function ConvertQuoteDialog({
       return
     }
 
-    const trimmedName = name.trim()
-    const trimmedBrandModel = brandModel.trim()
     const trimmedSerial = serialNumber.trim()
-    const isBlank = !trimmedName && !trimmedBrandModel && !trimmedSerial
+    const selectedModel = models.find((model) => model.id === selectedModelId)
 
-    if (isBlank) {
+    if (!selectedModel && !trimmedSerial) {
       onConfirm({ equipmentId: undefined, newEquipment: undefined })
       return
     }
 
-    if (!trimmedName) {
-      toast.error('Informe o nome do aparelho para o cadastro rápido.')
+    if (!selectedModel) {
+      toast.error('Selecione o modelo do equipamento.')
       return
     }
 
@@ -356,28 +550,96 @@ function ConvertQuoteDialog({
       return
     }
 
+    const brand = selectedModel.brand?.trim()
+
     onConfirm({
       equipmentId: undefined,
       newEquipment: {
-        name: trimmedName,
-        ...(trimmedBrandModel
-          ? { brand: trimmedBrandModel, model: trimmedBrandModel }
-          : {}),
+        name: selectedModel.name,
+        ...(brand ? { brand } : {}),
         ...(trimmedSerial ? { serialNumber: trimmedSerial } : {}),
       },
     })
   }
 
+  function openModelDialog() {
+    setNewModelName('')
+    setNewModelBrand('')
+    setIsModelDialogOpen(true)
+  }
+
+  async function handleCreateModel() {
+    const name = newModelName.trim()
+    const brand = newModelBrand.trim()
+
+    if (name.length < 2) {
+      toast.error('O nome precisa ter pelo menos 2 caracteres.')
+      return
+    }
+
+    const existing = models.find((model) => {
+      const sameName =
+        model.name.trim().toLocaleLowerCase('pt-BR') ===
+        name.toLocaleLowerCase('pt-BR')
+      const sameBrand =
+        (model.brand?.trim().toLocaleLowerCase('pt-BR') || '') ===
+        brand.toLocaleLowerCase('pt-BR')
+
+      return sameName && sameBrand
+    })
+
+    if (existing) {
+      setSelectedModelId(existing.id)
+      setModelQuery('')
+      setIsModelDialogOpen(false)
+      toast.success('Este modelo já existe e foi selecionado.')
+      return
+    }
+
+    setIsCreatingModel(true)
+
+    try {
+      const created = await createEquipmentModel({ name, brand })
+      setModels((current) =>
+        [...current.filter((model) => model.id !== created.id), created]
+          .filter((model) => model.active !== false)
+          .sort((left, right) =>
+            equipmentModelLabel(left).localeCompare(
+              equipmentModelLabel(right),
+              'pt-BR',
+            ),
+          ),
+      )
+      setSelectedModelId(created.id)
+      setModelQuery('')
+      setNewModelName('')
+      setNewModelBrand('')
+      setIsModelDialogOpen(false)
+      toast.success('Modelo criado.')
+    } catch (error) {
+      const conflict = readModelConflictMessage(error)
+      toast.error(
+        conflict ?? getApiErrorMessage(error, 'Não foi possível criar o modelo.'),
+      )
+    } finally {
+      setIsCreatingModel(false)
+    }
+  }
+
   return (
     <Dialog
       open={open}
+      modal={false}
       onOpenChange={(nextOpen) => {
-        if (!nextOpen && isSubmitting) return
+        if (!nextOpen && (isSubmitting || isModelDialogOpen || isCreatingModel)) {
+          return
+        }
         onOpenChange(nextOpen)
       }}
     >
       <DialogContent
-        className="sm:max-w-md"
+        overlayClassName="z-[70]"
+        className="z-[70] sm:max-w-md"
         onPointerDownOutside={(event) => {
           if (isNestedOverlayTarget(event.target)) event.preventDefault()
         }}
@@ -425,7 +687,7 @@ function ConvertQuoteDialog({
             <Select
               value={selectedEquipmentId}
               onValueChange={setSelectedEquipmentId}
-              disabled={isSubmitting || isLoadingEquipments || !customerId}
+              disabled={isSubmitting || isLoadingEquipments}
             >
               <SelectTrigger id="convert-equipment" className="w-full">
                 <SelectValue
@@ -436,50 +698,84 @@ function ConvertQuoteDialog({
                   }
                 />
               </SelectTrigger>
-              <SelectContent align="start" position="popper" className="z-[80]">
+              <SelectContent align="start" position="popper" className="z-[100] pointer-events-auto">
                 <SelectItem value={GENERAL_EQUIPMENT}>
                   Sem equipamento (atendimento geral)
                 </SelectItem>
                 {equipments.map((equipment) => (
                   <SelectItem key={equipment.id} value={equipment.id}>
-                    {equipmentOptionLabel(equipment)}
+                    {equipmentOptionLabel(equipment, customerId)}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-            {!customerId ? (
+            {isLoadingEquipments ? null : equipments.length === 0 ? (
               <p className="text-xs text-muted-foreground">
-                Este negócio não tem cliente associado. A O.S. será gerada sem
-                equipamento específico.
+                Nenhum equipamento ativo neste tenant. Use o cadastro rápido ou
+                deixe em branco.
               </p>
-            ) : isLoadingEquipments ? null : equipments.length === 0 ? (
+            ) : customerId ? (
               <p className="text-xs text-muted-foreground">
-                Nenhum equipamento cadastrado para este cliente. Use o cadastro
-                rápido ou deixe em branco.
+                Equipamentos deste cliente aparecem primeiro, marcados com
+                (Cliente).
               </p>
             ) : null}
           </div>
         ) : (
           <div className="grid gap-3">
             <div className="flex flex-col gap-2">
-              <Label htmlFor="equipment-name">Nome/Aparelho</Label>
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="equipment-model">Modelo</Label>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 px-2 text-xs"
+                  disabled={isSubmitting || isCreatingModel}
+                  onClick={openModelDialog}
+                >
+                  <PlusIcon />
+                  + Novo Modelo
+                </Button>
+              </div>
               <Input
-                id="equipment-name"
-                value={name}
-                placeholder="Ex.: Ultrassom"
-                disabled={isSubmitting}
-                onChange={(event) => setName(event.target.value)}
+                value={modelQuery}
+                placeholder="Buscar por marca ou nome"
+                aria-label="Buscar modelo"
+                disabled={isSubmitting || isLoadingModels}
+                onChange={(event) => setModelQuery(event.target.value)}
               />
-            </div>
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="equipment-brand-model">Marca/Modelo</Label>
-              <Input
-                id="equipment-brand-model"
-                value={brandModel}
-                placeholder="Ex.: GE Logiq"
-                disabled={isSubmitting}
-                onChange={(event) => setBrandModel(event.target.value)}
-              />
+              <Select
+                value={selectedModelId || undefined}
+                onValueChange={setSelectedModelId}
+                disabled={isSubmitting || isLoadingModels}
+              >
+                <SelectTrigger id="equipment-model" className="w-full">
+                  <SelectValue
+                    placeholder={
+                      isLoadingModels
+                        ? 'Carregando modelos...'
+                        : 'Selecione um modelo'
+                    }
+                  />
+                </SelectTrigger>
+                <SelectContent align="start" position="popper" className="z-[100] pointer-events-auto">
+                  {visibleModels.map((model) => (
+                    <SelectItem key={model.id} value={model.id}>
+                      {equipmentModelLabel(model)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {!isLoadingModels && models.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  Nenhum modelo ativo. Cadastre um com + Novo Modelo.
+                </p>
+              ) : !isLoadingModels && visibleModels.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  Nenhum modelo encontrado para esta busca.
+                </p>
+              ) : null}
             </div>
             <div className="flex flex-col gap-2">
               <Label htmlFor="equipment-serial">Número de Série (S/N)</Label>
@@ -492,8 +788,8 @@ function ConvertQuoteDialog({
               />
             </div>
             <p className="text-xs text-muted-foreground">
-              Campos em branco geram a O.S. como atendimento geral, sem aparelho
-              específico.
+              Sem modelo e sem série, a O.S. segue como atendimento geral. O
+              modelo escolhido reutiliza o cadastro do catálogo.
             </p>
           </div>
         )}
@@ -525,6 +821,81 @@ function ConvertQuoteDialog({
             )}
           </Button>
         </DialogFooter>
+
+        <Dialog
+          open={isModelDialogOpen}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen && isCreatingModel) return
+            setIsModelDialogOpen(nextOpen)
+          }}
+        >
+          <DialogContent
+            overlayClassName="z-[120]"
+            className="z-[120] sm:max-w-sm"
+          >
+            <DialogHeader>
+              <DialogTitle>Novo modelo</DialogTitle>
+              <DialogDescription>
+                Cadastre somente se o modelo ainda não aparecer na lista. Um
+                nome já existente será selecionado, sem criar outro.
+              </DialogDescription>
+            </DialogHeader>
+            <form
+              className="grid gap-3"
+              onSubmit={(event) => {
+                event.preventDefault()
+                void handleCreateModel()
+              }}
+            >
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="new-model-name">Nome do Modelo</Label>
+                <Input
+                  id="new-model-name"
+                  value={newModelName}
+                  placeholder="Ex.: Logiq"
+                  required
+                  disabled={isCreatingModel}
+                  onChange={(event) => setNewModelName(event.target.value)}
+                />
+              </div>
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="new-model-brand">
+                  Marca{' '}
+                  <span className="font-normal text-muted-foreground">
+                    (opcional)
+                  </span>
+                </Label>
+                <Input
+                  id="new-model-brand"
+                  value={newModelBrand}
+                  placeholder="Ex.: GE"
+                  disabled={isCreatingModel}
+                  onChange={(event) => setNewModelBrand(event.target.value)}
+                />
+              </div>
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={isCreatingModel}
+                  onClick={() => setIsModelDialogOpen(false)}
+                >
+                  Cancelar
+                </Button>
+                <Button type="submit" disabled={isCreatingModel}>
+                  {isCreatingModel ? (
+                    <>
+                      <LoaderCircleIcon className="size-4 animate-spin" />
+                      Salvando
+                    </>
+                  ) : (
+                    'Criar modelo'
+                  )}
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
       </DialogContent>
     </Dialog>
   )
@@ -746,6 +1117,14 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
   const [isDeletingQuote, setIsDeletingQuote] = useState(false)
   const [pendingItemId, setPendingItemId] = useState<string | null>(null)
   const [pdfQuoteId, setPdfQuoteId] = useState<string | null>(null)
+  const [updatingValidityId, setUpdatingValidityId] = useState<string | null>(
+    null,
+  )
+  const [validUntilDrafts, setValidUntilDrafts] = useState<
+    Record<string, string>
+  >({})
+  const savingValidityIds = useRef(new Set<string>())
+  const committedValidity = useRef<Record<string, string>>({})
   const [parts, setParts] = useState<Part[]>([])
   const [isLoadingParts, setIsLoadingParts] = useState(true)
   const [partQuery, setPartQuery] = useState('')
@@ -810,7 +1189,18 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
 
     listQuotesByDeal(deal.id)
       .then((data) => {
-        if (!ignore) setQuotes(data)
+        if (ignore) return
+        setQuotes(data)
+        setValidUntilDrafts((current) => {
+          const next: Record<string, string> = {}
+
+          for (const quote of data) {
+            next[quote.id] =
+              quote.id in current ? current[quote.id] : savedValidUntil(quote)
+          }
+
+          return next
+        })
       })
       .catch((error: unknown) => {
         if (ignore) return
@@ -845,6 +1235,19 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
     }
   }, [deal.id])
 
+  function seedValidUntilDrafts(nextQuotes: Quote[]) {
+    setValidUntilDrafts((current) => {
+      const next: Record<string, string> = {}
+
+      for (const quote of nextQuotes) {
+        next[quote.id] =
+          quote.id in current ? current[quote.id] : savedValidUntil(quote)
+      }
+
+      return next
+    })
+  }
+
   async function handleCreateQuote() {
     if (!deal.customerId) {
       toast.error('Associe um cliente ao negócio antes de criar orçamentos.')
@@ -862,6 +1265,10 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
       })
 
       setQuotes((current) => [quote, ...current])
+      setValidUntilDrafts((current) => ({
+        ...current,
+        [quote.id]: current[quote.id] ?? savedValidUntil(quote),
+      }))
       setSelectedQuoteId(quote.id)
       form.reset(emptyItemFormValues)
       setPartQuery('')
@@ -1092,6 +1499,7 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
 
     const data = await listQuotesByDeal(deal.id)
     setQuotes(data)
+    seedValidUntilDrafts(data)
   }
 
   async function handleSaveItem(
@@ -1166,23 +1574,75 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
       const url = window.URL.createObjectURL(
         new Blob([response.data], { type: 'application/pdf' }),
       )
-      const opened = window.open(url, '_blank', 'noopener,noreferrer')
-
-      if (!opened) {
-        window.URL.revokeObjectURL(url)
-        toast.error(
-          'Não foi possível abrir o PDF. Verifique o bloqueio de pop-ups.',
-        )
-        return
-      }
-
+      window.open(url, '_blank')
       window.setTimeout(() => window.URL.revokeObjectURL(url), 60_000)
     } catch (error) {
-      toast.error(
-        getApiErrorMessage(error, 'Não foi possível gerar o PDF do orçamento.'),
-      )
+      const status = axios.isAxiosError(error) ? error.response?.status : undefined
+
+      if (status != null && status >= 400) {
+        toast.error(
+          getApiErrorMessage(error, 'Não foi possível gerar o PDF do orçamento.'),
+        )
+      }
     } finally {
       setPdfQuoteId(null)
+    }
+  }
+
+  async function handleSaveValidUntil(quoteId: string) {
+    if (savingValidityIds.current.has(quoteId)) return
+
+    const quote = quotes.find((item) => item.id === quoteId)
+    if (!quote) return
+
+    const saved =
+      committedValidity.current[quoteId] ?? savedValidUntil(quote)
+    const draft = validUntilDrafts[quoteId] ?? saved
+
+    if (!isCompleteValidUntil(draft)) {
+      setValidUntilDrafts((current) => ({ ...current, [quoteId]: saved }))
+      return
+    }
+
+    if (draft === saved) return
+
+    const nextValidUntil = draft
+      ? new Date(`${draft}T12:00:00.000Z`).toISOString()
+      : null
+
+    committedValidity.current[quoteId] = draft
+    savingValidityIds.current.add(quoteId)
+    setUpdatingValidityId(quoteId)
+
+    try {
+      const updated = await updateQuote(quoteId, {
+        validUntil: nextValidUntil,
+      })
+      toast.success('Validade atualizada')
+
+      try {
+        await refreshQuotes(updated)
+      } catch (error) {
+        replaceQuote(updated)
+        toast.error(
+          getApiErrorMessage(error, 'Não foi possível atualizar os orçamentos.'),
+        )
+      }
+
+      const confirmed = updated.validUntil
+        ? updated.validUntil.slice(0, 10)
+        : draft
+      committedValidity.current[quoteId] = confirmed
+      setValidUntilDrafts((current) => ({ ...current, [quoteId]: confirmed }))
+    } catch (error) {
+      committedValidity.current[quoteId] = saved
+      setValidUntilDrafts((current) => ({ ...current, [quoteId]: saved }))
+      toast.error(
+        getApiErrorMessage(error, 'Não foi possível atualizar a validade.'),
+      )
+    } finally {
+      savingValidityIds.current.delete(quoteId)
+      setUpdatingValidityId(null)
     }
   }
 
@@ -1216,7 +1676,7 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
     }
 
     const message = buildQuoteShareMessage(deal, quote)
-    window.location.href = `mailto:${email}?subject=${encodeURIComponent(`Orçamento: ${deal.title}`)}&body=${encodeURIComponent(message)}`
+    window.location.href = `mailto:${email}?subject=${encodeURIComponent(`${formatQuoteSequence(quote)}: ${deal.title}`)}&body=${encodeURIComponent(message)}`
   }
 
   function keepSheetOpen(event: { target: EventTarget | null; preventDefault: () => void }) {
@@ -1365,11 +1825,49 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
                             <div className="flex min-w-44 flex-col gap-2">
                               <div className="min-w-0">
                                 <p className="truncate text-sm font-medium">
-                                  {quoteLabel(quote)}
+                                  {formatQuoteSequence(quote)}
                                 </p>
-                                <p className="truncate font-mono text-[11px] text-muted-foreground">
-                                  {quote.id.slice(0, 8)}
-                                </p>
+                                {quote.notes?.trim() ? (
+                                  <p className="truncate text-xs text-muted-foreground">
+                                    {quote.notes.trim()}
+                                  </p>
+                                ) : null}
+                              </div>
+                              <div
+                                className="flex flex-col gap-1"
+                                onClick={(event) => event.stopPropagation()}
+                              >
+                                <Label
+                                  htmlFor={`quote-valid-until-${quote.id}`}
+                                  className="text-[11px] text-muted-foreground"
+                                >
+                                  Validade
+                                </Label>
+                                <Input
+                                  id={`quote-valid-until-${quote.id}`}
+                                  type="date"
+                                  min="2000-01-01"
+                                  className="h-8 w-[9.5rem] px-2 text-xs"
+                                  value={
+                                    validUntilDrafts[quote.id] ??
+                                    savedValidUntil(quote)
+                                  }
+                                  onChange={(event) => {
+                                    const value = event.target.value
+                                    setValidUntilDrafts((current) => ({
+                                      ...current,
+                                      [quote.id]: value,
+                                    }))
+                                  }}
+                                  onBlur={() => {
+                                    void handleSaveValidUntil(quote.id)
+                                  }}
+                                  onKeyDown={(event) => {
+                                    if (event.key !== 'Enter') return
+                                    event.preventDefault()
+                                    void handleSaveValidUntil(quote.id)
+                                  }}
+                                />
                               </div>
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <Button
@@ -1456,7 +1954,9 @@ export function DealDetailsSheet({ deal, onClose }: DealDetailsSheetProps) {
                             {formatCurrency(quote.totalAmount)}
                           </TableCell>
                           <TableCell className="px-3 py-3 text-sm text-muted-foreground">
-                            {formatQuoteDate(quote.validUntil)}
+                            {updatingValidityId === quote.id
+                              ? 'Salvando...'
+                              : formatQuoteDate(quote.validUntil)}
                           </TableCell>
                           <TableCell className="px-3 py-3 text-right">
                             <div className="flex items-center justify-end gap-1.5">

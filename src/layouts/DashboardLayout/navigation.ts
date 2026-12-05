@@ -2,6 +2,7 @@ import type { LucideIcon } from 'lucide-react'
 import {
   BriefcaseIcon,
   ClipboardListIcon,
+  FileSpreadsheetIcon,
   LayoutDashboardIcon,
   ListChecksIcon,
   MonitorSmartphoneIcon,
@@ -35,6 +36,11 @@ export const navItems: NavItem[] = [
     label: 'CRM / Negócios',
     to: '/crm',
     icon: BriefcaseIcon,
+  },
+  {
+    label: 'Orçamentos',
+    to: '/quotes',
+    icon: FileSpreadsheetIcon,
   },
   {
     label: 'Usuários',

@@ -19,7 +19,8 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
 	const tenant = user?.tenant;
 	const tenantName = tenant?.tradeName || tenant?.name || "RPG SaaS";
 	const visibleItems = navItems.filter((item) => {
-		if (item.to === "/usuarios") return user?.role === "ADMIN";
+		if (item.to === "/usuarios")
+			return ["ADMIN", "SUPER_ADMIN"].includes(user?.role || "");
 		if (item.to === "/checklists") return user?.role !== "TECHNICIAN";
 		return true;
 	});

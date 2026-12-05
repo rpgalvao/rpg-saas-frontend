@@ -8,7 +8,7 @@ import { TenantTab } from './TenantTab'
 
 export function SettingsPage() {
   const { user } = useAuth()
-  const isAdmin = user?.role === 'ADMIN'
+  const isAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(user?.role || '')
 
   return (
     <div className="flex flex-col gap-6">

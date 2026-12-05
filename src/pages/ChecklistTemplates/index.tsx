@@ -51,7 +51,7 @@ type StatusAction = {
 
 export function ChecklistTemplatesPage() {
   const { user } = useAuth()
-  const isAdmin = user?.role === 'ADMIN'
+  const isAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(user?.role || '')
   const [templates, setTemplates] = useState<ChecklistTemplate[]>([])
   const [search, setSearch] = useState('')
   const [showInactive, setShowInactive] = useState(false)

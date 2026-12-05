@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { LoaderCircleIcon } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { LoaderCircleIcon, UserPlus } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { toast } from 'sonner'
 
@@ -30,10 +30,16 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import {
+  createCustomer,
   getApiErrorMessage,
   listCustomers,
   type Customer,
 } from '@/services/customerService'
+import { CustomerForm } from '@/pages/Customers/CustomerForm'
+import {
+  toCustomerPayload,
+  type CustomerFormValues,
+} from '@/pages/Customers/schema'
 
 import {
   dealFormSchema,
@@ -58,6 +64,11 @@ export function DealForm({
   const [customers, setCustomers] = useState<Customer[]>([])
   const [isLoadingCustomers, setIsLoadingCustomers] = useState(true)
   const [customersError, setCustomersError] = useState<string | null>(null)
+  const [isCustomerFormOpen, setIsCustomerFormOpen] = useState(false)
+  const [customerFormSession, setCustomerFormSession] = useState(0)
+  const [isCreatingCustomer, setIsCreatingCustomer] = useState(false)
+  const pendingCustomerId = useRef<string | null>(null)
+  const customersRequest = useRef(0)
 
   const form = useForm<DealFormValues>({
     resolver: zodResolver(dealFormSchema),
@@ -65,20 +76,26 @@ export function DealForm({
   })
 
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      setIsCustomerFormOpen(false)
+      return
+    }
 
     form.reset(emptyDealFormValues)
+    pendingCustomerId.current = null
 
+    const requestId = ++customersRequest.current
     let ignore = false
+    setIsLoadingCustomers(true)
 
     listCustomers()
       .then((data) => {
-        if (ignore) return
+        if (ignore || requestId !== customersRequest.current) return
         setCustomers(data.filter((customer) => customer.active))
         setCustomersError(null)
       })
       .catch((error: unknown) => {
-        if (ignore) return
+        if (ignore || requestId !== customersRequest.current) return
 
         const message = getApiErrorMessage(
           error,
@@ -89,7 +106,9 @@ export function DealForm({
         toast.error(message)
       })
       .finally(() => {
-        if (!ignore) setIsLoadingCustomers(false)
+        if (!ignore && requestId === customersRequest.current) {
+          setIsLoadingCustomers(false)
+        }
       })
 
     return () => {
@@ -97,13 +116,72 @@ export function DealForm({
     }
   }, [open, form])
 
+  useEffect(() => {
+    const customerId = pendingCustomerId.current
+    if (!customerId) return
+    if (!customers.some((customer) => customer.id === customerId)) return
+
+    form.setValue('customerId', customerId, {
+      shouldDirty: true,
+      shouldValidate: true,
+    })
+    pendingCustomerId.current = null
+  }, [customers, form])
+
+  function openCustomerForm() {
+    setCustomerFormSession((session) => session + 1)
+    setIsCustomerFormOpen(true)
+  }
+
+  async function handleCreateCustomer(values: CustomerFormValues) {
+    setIsCreatingCustomer(true)
+
+    try {
+      const created = await createCustomer(toCustomerPayload(values))
+      const requestId = ++customersRequest.current
+      const data = await listCustomers()
+      if (requestId !== customersRequest.current) return
+      const active = data.filter((customer) => customer.active)
+      pendingCustomerId.current = created.id
+      setCustomers(
+        active.some((customer) => customer.id === created.id)
+          ? active
+          : [created, ...active],
+      )
+      setCustomersError(null)
+      setIsCustomerFormOpen(false)
+      toast.success('Cliente criado.')
+    } catch (error) {
+      toast.error(
+        getApiErrorMessage(error, 'Não foi possível salvar o cliente.'),
+      )
+    } finally {
+      setIsCreatingCustomer(false)
+    }
+  }
+
+  function keepDealDialogOpen(event: { preventDefault: () => void }) {
+    if (isCustomerFormOpen || isCreatingCustomer) event.preventDefault()
+  }
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="min-w-0 overflow-hidden sm:max-w-md">
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen && (isCustomerFormOpen || isCreatingCustomer)) return
+        onOpenChange(nextOpen)
+      }}
+    >
+      <DialogContent
+        className="min-w-0 overflow-hidden sm:max-w-lg"
+        onPointerDownOutside={keepDealDialogOpen}
+        onInteractOutside={keepDealDialogOpen}
+        onFocusOutside={keepDealDialogOpen}
+      >
         <DialogHeader>
           <DialogTitle>Novo Negócio</DialogTitle>
           <DialogDescription>
-            Cadastre uma oportunidade e associe a um cliente existente.
+            Cadastre uma oportunidade e associe a um cliente.
           </DialogDescription>
         </DialogHeader>
 
@@ -160,38 +238,53 @@ export function DealForm({
               render={({ field }) => (
                 <FormItem className="min-w-0">
                   <FormLabel>Cliente</FormLabel>
-                  <Select
-                    value={field.value || undefined}
-                    onValueChange={field.onChange}
-                    disabled={isSubmitting || isLoadingCustomers}
-                  >
-                    <FormControl>
-                      <SelectTrigger className="w-full min-w-0 truncate *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:flex-1 *:data-[slot=select-value]:overflow-hidden *:data-[slot=select-value]:text-ellipsis">
-                        <SelectValue
-                          className="w-full min-w-0 truncate overflow-hidden text-ellipsis whitespace-nowrap"
-                          placeholder={
-                            isLoadingCustomers
-                              ? 'Carregando clientes...'
-                              : 'Selecione um cliente'
-                          }
-                        />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent
-                      position="popper"
-                      className="max-w-[var(--radix-select-trigger-width)]"
-                    >
-                      {customers.map((customer) => (
-                        <SelectItem
-                          key={customer.id}
-                          value={customer.id}
-                          className="[&>span:last-child]:block! [&>span:last-child]:min-w-0 [&>span:last-child]:truncate"
+                  <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
+                    <div className="min-w-0 flex-1">
+                      <Select
+                        value={field.value || undefined}
+                        onValueChange={field.onChange}
+                        disabled={isSubmitting || isLoadingCustomers}
+                      >
+                        <FormControl>
+                          <SelectTrigger className="w-full min-w-0 truncate *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:flex-1 *:data-[slot=select-value]:overflow-hidden *:data-[slot=select-value]:text-ellipsis">
+                            <SelectValue
+                              className="w-full min-w-0 truncate overflow-hidden text-ellipsis whitespace-nowrap"
+                              placeholder={
+                                isLoadingCustomers
+                                  ? 'Carregando clientes...'
+                                  : 'Selecione um cliente'
+                              }
+                            />
+                          </SelectTrigger>
+                        </FormControl>
+                        <SelectContent
+                          position="popper"
+                          className="z-[60] max-w-[var(--radix-select-trigger-width)]"
                         >
-                          {customer.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                          {customers.map((customer) => (
+                            <SelectItem
+                              key={customer.id}
+                              value={customer.id}
+                              className="[&>span:last-child]:block! [&>span:last-child]:min-w-0 [&>span:last-child]:truncate"
+                            >
+                              {customer.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-9 shrink-0"
+                      disabled={isSubmitting || isCreatingCustomer}
+                      onClick={openCustomerForm}
+                    >
+                      <UserPlus />
+                      + Novo Cliente
+                    </Button>
+                  </div>
                   {customersError ? (
                     <p className="text-sm text-destructive">{customersError}</p>
                   ) : (
@@ -223,6 +316,15 @@ export function DealForm({
             </DialogFooter>
           </form>
         </Form>
+
+        <CustomerForm
+          key={`new-${customerFormSession}`}
+          open={isCustomerFormOpen}
+          customer={null}
+          isSubmitting={isCreatingCustomer}
+          onOpenChange={setIsCustomerFormOpen}
+          onSubmit={handleCreateCustomer}
+        />
       </DialogContent>
     </Dialog>
   )

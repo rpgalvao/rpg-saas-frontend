@@ -57,7 +57,7 @@ function displayPhone(value: string | null | undefined) {
 
 export function UsersPage() {
   const { user: currentUser } = useAuth()
-  const isAdmin = currentUser?.role === 'ADMIN'
+  const isAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(currentUser?.role || '')
   const [users, setUsers] = useState<TeamUser[]>([])
   const [search, setSearch] = useState('')
   const [showInactive, setShowInactive] = useState(false)

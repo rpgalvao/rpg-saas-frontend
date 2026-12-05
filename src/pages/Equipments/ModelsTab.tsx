@@ -50,7 +50,7 @@ type StatusAction = {
 
 export function ModelsTab() {
   const { user } = useAuth()
-  const isAdmin = user?.role === 'ADMIN'
+  const isAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(user?.role || '')
   const [models, setModels] = useState<EquipmentModel[]>([])
   const [search, setSearch] = useState('')
   const [showInactive, setShowInactive] = useState(false)
